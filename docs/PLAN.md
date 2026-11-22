@@ -13,7 +13,7 @@ depends_on:
   - Redis 7.2
   - Docker (development only)
 created: 2026-11-13
-updated: 2026-11-18
+updated: 2026-11-22
 ---
 
 # EventRelay — Implementation Plan
@@ -25,7 +25,7 @@ updated: 2026-11-18
 
 ## 0. Machine context
 
-M1–M3 are complete and merged into `main`. [M3 PR #3](https://github.com/Shellghostt/EventRelay/pull/3)
+M1–M4 are complete and merged into `main`. [M3 PR #3](https://github.com/Shellghostt/EventRelay/pull/3)
 merged at `853486150244a008146e5c00b5c2749179b53da2`; its
 [main CI](https://github.com/Shellghostt/EventRelay/actions/runs/43802341943) passed.
 The [audit correction record](testing/m3-audit-fixes.md) covers the five subsequent fixes and native
@@ -33,13 +33,17 @@ Windows race/load verification.
 The [M3 requirements](phases/M3.md) define the phase and its acceptance gates.
 [ADR 0005](adr/0005-m3-retry-policy.md) records the policy decisions the implementation follows. The
 [development-tool audit](DEVELOPMENT-TOOLS.md) records actual coverage and profiling limits.
-M4 is **implemented and verified locally** on `feat/m4-implementation` under accepted
+M4 is **complete and merged** under accepted
 [ADR 0006](adr/0006-m4-replay-and-inspection.md). The [requirements](phases/M4.md),
 [usage/upgrade guide](guides/inspection-and-replay.md) and
 [validation record](testing/m4-inspection-replay-dashboard.md) document inspection, endpoint recovery,
 bounded replay cycles and the dashboard. The branch is published. The 2026-11-20 frontend audit and
 physical Redis restart recovery pass locally and in GitHub CI. All seven jobs passed;
-[M4 PR #4](https://github.com/Shellghostt/EventRelay/pull/4) is open for review.
+[M4 PR #4](https://github.com/Shellghostt/EventRelay/pull/4) merged at `3d6bd756dae6ca49a3446f99b00e22e177b6b849`;
+all seven [main CI jobs](https://github.com/Shellghostt/EventRelay/actions/runs/44769183172) passed.
+M5 is starting on `feat/m5-implementation`; [requirements](phases/M5.md) and accepted
+[ADR 0007](adr/0007-m5-tenancy-keys-limits-and-rotation.md) precede runtime changes.
+No M5 acceptance result is claimed yet.
 
 Read this block first. It is the fastest way to know what is true about this repository right now.
 
@@ -52,6 +56,9 @@ functional: partial              # M1-M4 verified; M5-M6 remain
 m4_branch: feat/m4-implementation
 m4_validation: local_and_full_ci_including_physical_redis_restart
 m4_ci: passed_all_seven_jobs
+m4_main_commit: 3d6bd756dae6ca49a3446f99b00e22e177b6b849
+m5_branch: feat/m5-implementation
+m5_validation: not_run
 
 implemented:
   - Redis Streams dispatch with durable PostgreSQL republication
@@ -719,7 +726,7 @@ overrides require documented configuration and an ADR before implementation.
 **Deliverable:** event list/detail/attempt endpoints, replay, and a React dashboard showing endpoint
 delivery evidence, recent events, attempt timelines and a replay button, with guarded endpoint recovery.
 
-Status: **Implemented and verified locally/in CI; PR #4 open for review.** Follow the
+Status: **Complete and merged through PR #4; local/branch/main CI passed.** Follow the
 [M4 requirements](phases/M4.md), accepted [ADR 0006](adr/0006-m4-replay-and-inspection.md),
 [usage/upgrade guide](guides/inspection-and-replay.md) and
 [validation record](testing/m4-inspection-replay-dashboard.md). The locked frontend audit passes after
@@ -743,6 +750,12 @@ integration CI now runs the container restart case separately against its own se
 
 **Deliverable:** tenants, API keys (hashed, prefix lookup), per-tenant rate limits, idempotency keys, key
 rotation with two active secrets.
+
+Status: **Starting implementation; requirements and ADR accepted before code.** Follow
+[M5 requirements](phases/M5.md) and [ADR 0007](adr/0007-m5-tenancy-keys-limits-and-rotation.md),
+which supersedes the single-tenant/static-management and ignored-idempotency M1 decisions.
+Its separate receipt table and PostgreSQL delivery cap supersede the older 9.5/9.7 sketches;
+all M2/M3 retry/fencing and M4 inspection/cycle contracts remain required. No acceptance is claimed yet.
 
 **Acceptance criteria**
 
@@ -955,7 +968,7 @@ the documented backoff, jitter, Retry-After and stable terminal reasons in merge
 [audit corrections and verification](testing/m3-audit-fixes.md) are recorded locally. M4 inspection,
 endpoint recovery, replay and UI are implemented with [recorded evidence](testing/m4-inspection-replay-dashboard.md).
 The M4 branch is pushed; the locked frontend audit and physical Redis restart test pass locally
-and in GitHub CI. All seven jobs pass and PR #4 is open for review.
+and in GitHub CI. All seven jobs passed and PR #4 is merged; main CI also passed on `3d6bd75`.
 Tenancy, API keys and production posture remain future milestones.
 
 **Rules:** update implemented/not_implemented, README and CHANGELOG together. Never claim
@@ -989,6 +1002,7 @@ For a new maintainer or a new AI session, in order:
 4. Check the milestone table in section 12 and the checkboxes inside the current milestone. Those checkboxes
    are the definition of done.
 5. Read `docs/adr/` before proposing a design change.
+   M5 requirements are in [phases/M5.md](phases/M5.md); ADR 0007 is accepted before implementation.
    M4 requirements/evidence are in [phases/M4.md](phases/M4.md); ADR 0006 is accepted. Preserve M3
    policy/fencing, the cycle/cutover contracts and the remaining CI/acceptance gates.
 6. Pick the next unchecked item in the current milestone, in backlog order. Do not skip ahead to a later

@@ -9,6 +9,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Added
 
+- [M5 requirements](docs/phases/M5.md) and accepted
+  [ADR 0007](docs/adr/0007-m5-tenancy-keys-limits-and-rotation.md), prepared before runtime changes.
+  M5 implementation/acceptance is starting; M4 PR #4 and successful main CI form the verified baseline.
+
 - M4 inspection, endpoint recovery, replay and an embedded React dashboard (ER-021–ER-025/ER-021A,
   accepted [ADR 0006](docs/adr/0006-m4-replay-and-inspection.md)). Secret-free detail, bounded attempt/cycle
   pages, observed 24-hour statistics, compatible list extensions and guarded replay preserve event identity

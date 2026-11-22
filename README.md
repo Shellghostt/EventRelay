@@ -6,7 +6,7 @@
 [![license](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)
 ![Go](https://img.shields.io/badge/go-1.26-00ADD8?logo=go&logoColor=white)
 
-**Status: M1–M3 complete and merged into main.** Signed events are stored durably and dispatched through Redis Streams to
+**Status: M1–M4 complete and merged into main.** Signed events are stored durably and dispatched through Redis Streams to
 independently scaled HTTP workers. Delivery is at least once: destinations must deduplicate by event ID.
 Retries follow the documented backoff schedule with jitter and `Retry-After`, and dead letters carry a
 stable terminal reason ([ADR 0005](docs/adr/0005-m3-retry-policy.md)).
@@ -14,8 +14,13 @@ M4 inspection, endpoint recovery, guarded replay and the React dashboard are imp
 locally on the published `feat/m4-implementation` branch. The frontend audit now passes after the
 Picomatch advisory was withdrawn, and physical Redis restart recovery passes under the Windows race
 detector. All seven GitHub CI jobs passed, including the full dashboard and physical restart checks.
-[M4 PR #4](https://github.com/Shellghostt/EventRelay/pull/4) is open for review. See the
+[M4 PR #4](https://github.com/Shellghostt/EventRelay/pull/4) merged at `3d6bd75`; all seven
+[main CI jobs](https://github.com/Shellghostt/EventRelay/actions/runs/44769183172) passed. See the
 [validation record](docs/testing/m4-inspection-replay-dashboard.md#2026-11-20-readiness-recheck).
+
+M5 implementation is starting on `feat/m5-implementation` under
+[the requirements](docs/phases/M5.md) and accepted
+[ADR 0007](docs/adr/0007-m5-tenancy-keys-limits-and-rotation.md). M5 acceptance is not yet claimed.
 
 ## Why this exists
 
@@ -196,15 +201,15 @@ real PostgreSQL/Redis integration, browser checks and a bounded load regression.
 Go/backend jobs and failed an advisory that has since been withdrawn. The current locked frontend
 checks and physical Redis container-restart test pass locally and in
 [M4 CI](https://github.com/Shellghostt/EventRelay/actions/runs/44766346517).
-M4 is published in [PR #4](https://github.com/Shellghostt/EventRelay/pull/4) for review.
+M4 is merged through [PR #4](https://github.com/Shellghostt/EventRelay/pull/4), with passing main CI.
 
 | Milestone | Deliverable | Status |
 |---|---|---|
 | M1 | HTTP ingestion API and durable event storage | **Done** (v0.1.0) |
 | M2 | Redis Streams transport, worker pool, horizontal scaling | **Done (merged)** |
 | M3 | Retry scheduler and dead-letter queue | **Done (merged)** |
-| M4 | Dashboard, request inspection and manual replay | **Verified; local and all seven CI jobs pass; PR #4 open** |
-| M5 | Multi-tenancy, API keys, rate limits, idempotency | Not started |
+| M4 | Dashboard, request inspection and manual replay | **Done (merged); local and all seven CI jobs pass** |
+| M5 | Multi-tenancy, API keys, rate limits, idempotency | In progress; requirements/ADR accepted, acceptance not run |
 | M6 | Ordering options, tracing, backpressure, load test report, docs | Not started |
 
 This roadmap mirrors [docs/PLAN.md](docs/PLAN.md) section 12. If the two disagree, the plan is correct and
