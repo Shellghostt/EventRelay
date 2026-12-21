@@ -12,6 +12,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/shellghostt/eventrelay/internal/auth"
 	"github.com/shellghostt/eventrelay/internal/httpx"
 	"github.com/shellghostt/eventrelay/internal/store"
 )
@@ -93,7 +94,7 @@ func (s *server) createEndpoint(w http.ResponseWriter, r *http.Request) {
 	}
 
 	endpoint, err := s.store.CreateEndpoint(r.Context(), store.CreateEndpointInput{
-		TenantID:       uuid.MustParse(store.DefaultTenantID),
+		TenantID:       auth.TenantID(r.Context()),
 		URL:            req.URL,
 		Description:    strings.TrimSpace(req.Description),
 		IngestSecret:   ingestSecret,
@@ -101,7 +102,8 @@ func (s *server) createEndpoint(w http.ResponseWriter, r *http.Request) {
 		MaxAttempts:    maxAttempts,
 	})
 	if err != nil {
-		s.log.Error("create endpoint", "error", err)
+		// PostgreSQL errors may contain a failing row with signing secrets.
+		s.log.Error("create endpoint failed")
 		writeProblem(w, http.StatusInternalServerError, "internal", "Internal error", "")
 		return
 	}
@@ -114,7 +116,7 @@ func (s *server) listEndpoints(w http.ResponseWriter, r *http.Request) {
 		s.endpointPage(w, r)
 		return
 	}
-	endpoints, err := s.store.ListEndpoints(r.Context(), uuid.MustParse(store.DefaultTenantID))
+	endpoints, err := s.store.ListEndpoints(r.Context(), auth.TenantID(r.Context()))
 	if err != nil {
 		s.log.Error("list endpoints", "error", err)
 		writeProblem(w, http.StatusInternalServerError, "internal", "Internal error", "")

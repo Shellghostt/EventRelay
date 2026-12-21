@@ -4,6 +4,7 @@ import (
 	"context"
 	"github.com/shellghostt/eventrelay/internal/api"
 	"github.com/shellghostt/eventrelay/internal/config"
+	"github.com/shellghostt/eventrelay/internal/ratelimit"
 	"github.com/shellghostt/eventrelay/pkg/hmacsign"
 	"github.com/shellghostt/eventrelay/tests/testutil"
 	"io"
@@ -34,7 +35,12 @@ func TestSustainedDelivery(t *testing.T) {
 	for i := 0; i < 4; i++ {
 		h.StartWithTiming(t, 1, 60*time.Second, 5*time.Second)
 	}
-	router := api.NewRouter(api.Deps{Store: h.Store, Publisher: h.Stream, Config: config.Config{AdminToken: "load", SignatureTolerance: time.Minute}, Log: slog.New(slog.NewTextHandler(io.Discard, nil))})
+	limiter, err := ratelimit.Open(h.RedisURL, h.Stream.Key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = limiter.Close() })
+	router := api.NewRouter(api.Deps{Store: h.Store, Publisher: h.Stream, Limiter: limiter, Config: config.Config{AdminToken: "load", SignatureTolerance: time.Minute}, Log: slog.New(slog.NewTextHandler(io.Discard, nil))})
 	latencies := make([]time.Duration, 0, 10000)
 	heaps := []uint64{}
 	start := time.Now()
@@ -90,11 +96,8 @@ func TestSustainedDelivery(t *testing.T) {
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
-	if delivered != 10000 {
-		t.Fatalf("delivered %d/10000", delivered)
-	}
 	elapsed := time.Since(start)
-	if elapsed > time.Minute {
+	if delivered == 10000 && elapsed > time.Minute {
 		t.Errorf("throughput target missed: 10000 deliveries in %s", elapsed)
 	}
 	sort.Slice(latencies, func(i, j int) bool { return latencies[i] < latencies[j] })
@@ -103,6 +106,9 @@ func TestSustainedDelivery(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Logf("delivered=%d attempts=%d elapsed=%s rate_per_min=%.2f ingest_p50=%s ingest_p99=%s heap_after_gc=%v", delivered, attempts, elapsed, float64(delivered)/elapsed.Minutes(), latencies[5000], latencies[9900], heaps)
+	if delivered != 10000 {
+		t.Fatalf("delivered %d/10000", delivered)
+	}
 	if attempts != 10000 {
 		t.Fatal("unexpected duplicate attempts")
 	}

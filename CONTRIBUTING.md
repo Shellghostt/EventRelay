@@ -9,8 +9,8 @@ Thanks for taking the time. This document is deliberately short and specific.
 2. [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) - how the pieces fit together.
 3. [docs/adr/](docs/adr/) - decisions that have already been argued about. Do not relitigate them
    without a new ADR.
-4. [docs/phases/M4.md](docs/phases/M4.md) - M4 scope, dependency order and evidence;
-   preserve the [M3 contract](docs/phases/M3.md) and accepted ADR 0006.
+4. [docs/phases/M5.md](docs/phases/M5.md) - current tenancy/admission/rotation scope, dependency order and acceptance;
+   preserve the [M3 contract](docs/phases/M3.md), [M4 contract](docs/phases/M4.md) and accepted ADRs 0006/0007.
 5. [docs/DEVELOPMENT-TOOLS.md](docs/DEVELOPMENT-TOOLS.md) - CodeGraph freshness, static-analysis coverage
    and profiling appropriate to this repository's runtime.
 

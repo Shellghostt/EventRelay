@@ -22,8 +22,16 @@ tags:
   - name: Endpoints
   - name: Events
   - name: Operations
+  - name: Tenants
+  - name: API keys
 
 paths:
+  /v1/tenants: {$ref: 'm5.openapi.yaml#/paths/~1v1~1tenants'}
+  /v1/tenants/{id}: {$ref: 'm5.openapi.yaml#/paths/~1v1~1tenants~1{id}'}
+  /v1/tenants/{id}/api-keys: {$ref: 'm5.openapi.yaml#/paths/~1v1~1tenants~1{id}~1api-keys'}
+  /v1/api-keys: {$ref: 'm5.openapi.yaml#/paths/~1v1~1api-keys'}
+  /v1/api-keys/{id}: {$ref: 'm5.openapi.yaml#/paths/~1v1~1api-keys~1{id}'}
+  /v1/endpoints/{id}/rotate-secrets: {$ref: 'm5.openapi.yaml#/paths/~1v1~1endpoints~1{id}~1rotate-secrets'}
   /healthz:
     get:
       tags: [Operations]
@@ -125,7 +133,19 @@ paths:
 
         Requests older than the configured tolerance (default 300 seconds) are
         rejected. The stored payload is `jsonb`, so key order and whitespace are
-        not preserved.
+        not preserved. During rotation the current or unexpired previous ingest
+        key can verify the same raw bytes.
+
+        Idempotency-Key is scoped to the endpoint's tenant and endpoint for 24
+        hours. The exact raw body and effective event type must match a live
+        receipt: repeats return 200 and the original event ID, while new events
+        return 202 and conflicting reuse returns 409. Duplicates consume no token
+        and create no event, publication or attempt. Expiry permits a new event
+        while retaining the old event and its history.
+
+        Per-tenant Redis buckets default to 500/s with a 1,000 burst. A denial
+        returns 429 and a positive Retry-After. Redis limiting/publication failure
+        is bounded and fails open; success still requires a PostgreSQL commit.
       operationId: ingestEvent
       security: []
       parameters:
@@ -151,9 +171,12 @@ paths:
         - name: Idempotency-Key
           in: header
           required: false
-          description: Accepted but not enforced until M5.
+          description: One nonempty printable ASCII value, 1–128 bytes; repeated header values are rejected.
           schema:
             type: string
+            minLength: 1
+            maxLength: 128
+            pattern: '^[\x20-\x7E]{1,128}$'
       requestBody:
         required: true
         content:
@@ -162,20 +185,22 @@ paths:
               type: object
               additionalProperties: true
       responses:
+        "200":
+          description: Matching unexpired receipt; original event ID and acceptance body, without another publication
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/AcceptedEvent"}
         "202":
           description: Event accepted and stored as pending
           content:
             application/json:
               schema:
-                type: object
-                required: [event_id, status]
-                properties:
-                  event_id:
-                    type: string
-                    format: uuid
-                  status:
-                    type: string
-                    const: pending
+                $ref: "#/components/schemas/AcceptedEvent"
+        "400":
+          description: Unreadable body or malformed, empty, oversized or repeated Idempotency-Key
+          content:
+            application/problem+json:
+              schema: {$ref: "#/components/schemas/Problem"}
         "401":
           description: Missing, malformed, expired or mismatched signature
           content:
@@ -185,7 +210,7 @@ paths:
         "404":
           $ref: "#/components/responses/NotFound"
         "409":
-          description: Endpoint is disabled
+          description: endpoint-disabled or idempotency-conflict; no durable admission
           content:
             application/problem+json:
               schema:
@@ -198,6 +223,20 @@ paths:
                 $ref: "#/components/schemas/Problem"
         "422":
           $ref: "#/components/responses/UnprocessableEntity"
+        "429":
+          description: Tenant bucket denied admission; no event or receipt was committed
+          headers:
+            Retry-After:
+              description: Positive whole seconds before retrying
+              schema: {type: string, pattern: '^[1-9][0-9]*$'}
+          content:
+            application/problem+json:
+              schema: {$ref: "#/components/schemas/Problem"}
+        "503":
+          description: admission-unavailable; canceled/timed-out admission or no durable idempotency backend
+          content:
+            application/problem+json:
+              schema: {$ref: "#/components/schemas/Problem"}
 
   /v1/events:
     get:
@@ -443,12 +482,17 @@ paths:
 
 components:
   securitySchemes:
+    bootstrapAuth:
+      type: http
+      scheme: bearer
+      description: Configured bootstrap token only; tenant lifecycle/recovery never accepts API keys.
     bearerAuth:
       type: http
       scheme: bearer
       description: |
-        Static admin token from EVENTRELAY_ADMIN_TOKEN. Replaced by hashed API
-        keys in M5.
+        Tenant API key resolved by public prefix and Argon2id, checked for revocation
+        on every request. The bootstrap token retains only its implicit tenant's
+        ordinary management scope; it never selects another tenant from request data.
 
   responses:
     StateConflict:
@@ -462,7 +506,7 @@ components:
         application/problem+json:
           schema: {$ref: "#/components/schemas/Problem"}
     Unauthorized:
-      description: Missing or invalid bearer token
+      description: Missing, malformed, invalid or revoked bearer credential, or disabled tenant
       content:
         application/problem+json:
           schema:
@@ -497,6 +541,12 @@ components:
       schema: {type: string, maxLength: 2048}
 
   schemas:
+    AcceptedEvent:
+      type: object
+      required: [event_id, status]
+      properties:
+        event_id: {type: string, format: uuid}
+        status: {type: string, const: pending}
     Problem:
       type: object
       description: RFC 9457 problem document

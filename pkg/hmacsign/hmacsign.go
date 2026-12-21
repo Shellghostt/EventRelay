@@ -59,6 +59,28 @@ func Header(secret []byte, timestamp int64, body []byte) string {
 	return fmt.Sprintf("t=%d,%s=%s", timestamp, Scheme, Sign(secret, timestamp, body))
 }
 
+// HeaderWithPrevious preserves the single-key wire format and adds at most one
+// previous-generation signature over the same timestamp and raw bytes.
+func HeaderWithPrevious(current, previous []byte, timestamp int64, body []byte) string {
+	header := Header(current, timestamp, body)
+	if len(previous) > 0 {
+		header += "," + Scheme + "=" + Sign(previous, timestamp, body)
+	}
+	return header
+}
+
+func VerifyWithPrevious(current, previous []byte, header string, body []byte, now time.Time, tolerance time.Duration) error {
+	err := Verify(current, header, body, now, tolerance)
+	if len(previous) == 0 {
+		return err
+	}
+	priorErr := Verify(previous, header, body, now, tolerance)
+	if err == nil || priorErr == nil {
+		return nil
+	}
+	return err
+}
+
 // Parse extracts the timestamp and all v1 signatures from a header value.
 // It never returns partial results: an error means the header is unusable.
 func Parse(header string) (timestamp int64, signatures []string, err error) {

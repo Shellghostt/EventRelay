@@ -13,9 +13,12 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/go-chi/chi/v5/middleware"
 
+	"github.com/google/uuid"
+	"github.com/shellghostt/eventrelay/internal/auth"
 	"github.com/shellghostt/eventrelay/internal/config"
 	"github.com/shellghostt/eventrelay/internal/ingest"
 	"github.com/shellghostt/eventrelay/internal/observability"
+	"github.com/shellghostt/eventrelay/internal/ratelimit"
 	"github.com/shellghostt/eventrelay/internal/store"
 )
 
@@ -26,6 +29,7 @@ type Deps struct {
 	Log       *slog.Logger
 	Publisher ingest.Publisher
 	RedisPing func(context.Context) error
+	Limiter   ratelimit.Limiter
 }
 
 type server struct {
@@ -69,11 +73,12 @@ func NewRouter(d Deps) http.Handler {
 		Tolerance:       d.Config.SignatureTolerance,
 		Now:             time.Now,
 		Publisher:       d.Publisher,
+		Limiter:         d.Limiter,
 	}
 	r.Method(http.MethodPost, "/v1/endpoints/{id}/events", ingestHandler)
 
 	r.Group(func(r chi.Router) {
-		r.Use(requireAdminToken(d.Config.AdminToken))
+		r.Use(s.requireManagement)
 		r.Post("/v1/endpoints", s.createEndpoint)
 		r.Get("/v1/endpoints", s.listEndpoints)
 		r.Get("/v1/events", s.listEvents)
@@ -84,6 +89,18 @@ func NewRouter(d Deps) http.Handler {
 		r.Get("/v1/endpoints/{id}", s.endpointDetail)
 		r.Get("/v1/endpoints/{id}/stats", s.endpointStats)
 		r.Patch("/v1/endpoints/{id}", s.patchEndpoint)
+		r.Post("/v1/endpoints/{id}/rotate-secrets", s.rotateSecrets)
+		r.Post("/v1/api-keys", s.createAPIKey)
+		r.Get("/v1/api-keys", s.listAPIKeys)
+		r.Delete("/v1/api-keys/{id}", s.revokeAPIKey)
+	})
+	r.Group(func(r chi.Router) {
+		r.Use(requireAdminToken(d.Config.AdminToken))
+		r.Post("/v1/tenants", s.createTenant)
+		r.Get("/v1/tenants", s.listTenants)
+		r.Get("/v1/tenants/{id}", s.getTenant)
+		r.Patch("/v1/tenants/{id}", s.patchTenant)
+		r.Post("/v1/tenants/{id}/api-keys", s.createTenantKey)
 	})
 
 	s.mountDashboard(r)
@@ -110,21 +127,21 @@ func (s *server) ready(w http.ResponseWriter, r *http.Request) {
 	_, _ = w.Write([]byte("ready\n"))
 }
 
-// requireAdminToken protects management routes. M5 replaces this with hashed
-// API keys; until then a single static token is the whole authorisation model.
+// requireAdminToken permits only bootstrap tenant lifecycle and recovery routes.
 func requireAdminToken(token string) func(http.Handler) http.Handler {
 	expected := []byte(token)
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			header := r.Header.Get("Authorization")
 			raw, ok := strings.CutPrefix(header, "Bearer ")
-			if token == "" || !ok || subtle.ConstantTimeCompare([]byte(strings.TrimSpace(raw)), expected) != 1 {
+			if token == "" || strings.HasPrefix(token, "er_") || len(r.Header.Values("Authorization")) != 1 || !ok || subtle.ConstantTimeCompare([]byte(strings.TrimSpace(raw)), expected) != 1 {
 				w.Header().Set("WWW-Authenticate", "Bearer")
 				writeProblem(w, http.StatusUnauthorized, "unauthorized", "Unauthorized",
 					"A valid bearer token is required.")
 				return
 			}
-			next.ServeHTTP(w, r)
+			p := auth.Principal{TenantID: uuid.MustParse(store.DefaultTenantID), TenantName: "Bootstrap tenant", Bootstrap: true}
+			next.ServeHTTP(w, r.WithContext(auth.WithPrincipal(r.Context(), p)))
 		})
 	}
 }

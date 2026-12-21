@@ -13,7 +13,7 @@ depends_on:
   - Redis 7.2
   - Docker (development only)
 created: 2026-11-13
-updated: 2026-11-18
+updated: 2026-11-22
 ---
 
 # EventRelay — Implementation Plan
@@ -25,7 +25,7 @@ updated: 2026-11-18
 
 ## 0. Machine context
 
-M1–M3 are complete and merged into `main`. [M3 PR #3](https://github.com/Shellghostt/EventRelay/pull/3)
+M1–M4 are complete and merged into `main`. [M3 PR #3](https://github.com/Shellghostt/EventRelay/pull/3)
 merged at `853486150244a008146e5c00b5c2749179b53da2`; its
 [main CI](https://github.com/Shellghostt/EventRelay/actions/runs/43802341943) passed.
 The [audit correction record](testing/m3-audit-fixes.md) covers the five subsequent fixes and native
@@ -33,13 +33,18 @@ Windows race/load verification.
 The [M3 requirements](phases/M3.md) define the phase and its acceptance gates.
 [ADR 0005](adr/0005-m3-retry-policy.md) records the policy decisions the implementation follows. The
 [development-tool audit](DEVELOPMENT-TOOLS.md) records actual coverage and profiling limits.
-M4 is **implemented and verified locally** on `feat/m4-implementation` under accepted
+M4 is **complete and merged** under accepted
 [ADR 0006](adr/0006-m4-replay-and-inspection.md). The [requirements](phases/M4.md),
 [usage/upgrade guide](guides/inspection-and-replay.md) and
 [validation record](testing/m4-inspection-replay-dashboard.md) document inspection, endpoint recovery,
 bounded replay cycles and the dashboard. The branch is published. The 2026-11-20 frontend audit and
 physical Redis restart recovery pass locally and in GitHub CI. All seven jobs passed;
-[M4 PR #4](https://github.com/Shellghostt/EventRelay/pull/4) is open for review.
+[M4 PR #4](https://github.com/Shellghostt/EventRelay/pull/4) merged at `3d6bd756dae6ca49a3446f99b00e22e177b6b849`;
+all seven [main CI jobs](https://github.com/Shellghostt/EventRelay/actions/runs/44769183172) passed.
+M5 is implemented and verified locally on `feat/m5-implementation`; [requirements](phases/M5.md) and accepted
+[ADR 0007](adr/0007-m5-tenancy-keys-limits-and-rotation.md) precede runtime changes.
+[Local validation](testing/m5-tenancy-admission-rotation.md) includes consecutive passing native throughput runs after delivery transaction pipelining.
+The branch is published; final M5 CI is pending.
 
 Read this block first. It is the fastest way to know what is true about this repository right now.
 
@@ -48,10 +53,13 @@ project: EventRelay
 status: mvp                      # skeleton | mvp | v1 | maintenance
 version: 0.1.0
 builds: true
-functional: partial              # M1-M4 verified; M5-M6 remain
+functional: partial              # M1-M5 locally verified; M5 CI and M6 remain
 m4_branch: feat/m4-implementation
 m4_validation: local_and_full_ci_including_physical_redis_restart
 m4_ci: passed_all_seven_jobs
+m4_main_commit: 3d6bd756dae6ca49a3446f99b00e22e177b6b849
+m5_branch: feat/m5-implementation
+m5_validation: local_passed_branch_published_final_ci_pending
 
 implemented:
   - Redis Streams dispatch with durable PostgreSQL republication
@@ -61,7 +69,7 @@ implemented:
   - environment configuration with validation and redacted logging
   - structured logging and prometheus metrics on /metrics
   - postgres schema applied on start, recorded in schema_migrations
-  - POST /v1/endpoints and GET /v1/endpoints behind a static admin bearer token
+  - POST /v1/endpoints and GET /v1/endpoints behind scoped management bearer credentials
   - POST /v1/endpoints/{id}/events with HMAC-SHA256 verification and durable storage
   - GET /v1/events with compatible legacy lists plus summary and RFC3339 from/to filters
   - secret-free endpoint detail, paginated lists, observed 24-hour statistics and revision-guarded URL/enabled PATCH
@@ -69,16 +77,16 @@ implemented:
   - guarded replay preserving identity/history with a fresh frozen cycle budget
   - M4 migration, integer lifetime counters and old-runtime delivery-transition fence
   - embedded React dashboard with bounded browser sessions, origin/CSRF checks and canceled polling
+  - scoped tenant keys and bearer/browser principals, immediate revoke/disable checks
+  - atomic 24-hour receipts, Redis ingest buckets and PostgreSQL tenant delivery caps
+  - two-generation signing-secret rotation and coordinated M5 runtime cutover
   - GET /healthz, GET /readyz (503 when PostgreSQL or Redis is unreachable)
   - api/openapi.yaml and api/dashboard.openapi.yaml describing implemented contracts
   - unit tests for signature vectors, config and ingest handler
   - integration tests for the store, gated on EVENTRELAY_TEST_DATABASE_URL
 
 not_implemented:
-  - endpoint deletion and signing-secret rotation
-  - api keys and multi-tenancy (a single implicit tenant exists)
-  - idempotency enforcement (the header is accepted and ignored, see section 9.5)
-  - rate limiting
+  - endpoint deletion
   - tracing
   - retention job
 
@@ -406,8 +414,9 @@ Rules:
 
 ## 8. API surface
 
-Base: `/v1`. Current management auth is `Authorization: Bearer <admin_token>` with one implicit tenant;
-API-key management is M5. Ingestion uses its HMAC header. M4 browser/session access is documented separately
+Base: `/v1`. Management uses a tenant API key; the configured admin token retains bootstrap/recovery
+authority and implicit-tenant management scope. See [M5 routes](../api/m5.openapi.yaml) and the
+[tenant guide](guides/tenants-keys-admission-and-rotation.md). Ingestion uses its HMAC header. Browser/session access is documented separately
 in [api/dashboard.openapi.yaml](../api/dashboard.openapi.yaml).
 Errors are RFC 9457 problem documents:
 
@@ -430,8 +439,13 @@ Errors are RFC 9457 problem documents:
 | GET | `/v1/events/{id}/attempts` | Bearer | Paginated lifetime attempt history | M4 local |
 | GET | `/v1/events/{id}/cycles` | Bearer | Paginated archived delivery cycles | M4 local |
 | POST | `/v1/events/{id}/replay` | Bearer | Expected-count replay; 202 after durable commit | M4 local |
-| POST | `/v1/api-keys` | Bearer | Create key, returns plaintext once | Planned M5 |
-| DELETE | `/v1/api-keys/{id}` | Bearer | Revoke key | Planned M5 |
+| POST | `/v1/api-keys` | Bearer | Create key, returns plaintext once | M5 local |
+| GET | `/v1/api-keys` | Bearer | Bounded tenant key metadata | M5 local |
+| DELETE | `/v1/api-keys/{id}` | Bearer | Revoke key | M5 local |
+| GET/POST | `/v1/tenants` | Bootstrap bearer | List/create tenants | M5 local |
+| GET/PATCH | `/v1/tenants/{id}` | Bootstrap bearer | Inspect/change tenant at expected revision | M5 local |
+| POST | `/v1/tenants/{id}/api-keys` | Bootstrap bearer | Recovery key creation | M5 local |
+| POST | `/v1/endpoints/{id}/rotate-secrets` | Bearer | Guarded two-generation rotation | M5 local |
 | GET | `/dashboard/` | public assets | Login/inspection/recovery/replay UI | M4 local |
 | POST | `/dashboard/api/login` | management token + origin | Create bounded browser session | M4 local |
 | GET/POST/PATCH | `/dashboard/api/*` | restricted session; origin/CSRF on unsafe methods | Inspection, logout, recovery/replay | M4 local |
@@ -439,8 +453,8 @@ Errors are RFC 9457 problem documents:
 | GET | `/readyz` | none | Postgres + Redis reachable | Implemented |
 | GET | `/metrics` | none | Prometheus text format | Implemented |
 
-The response sketch below includes planned M5 idempotency and rate limiting. Current accepted ingest
-requests each create a new event with `202`; see section 9.5 for the existing ignored idempotency header.
+New ingest requests return `202`; exact live-receipt duplicates return `200` with the original ID.
+Conflicting reuse returns `409`; tenant admission limits return `429` with `Retry-After`.
 
 **Ingest request**
 
@@ -546,13 +560,11 @@ Base delays, indexed by failed attempt number:
 
 ### 9.5 Idempotency (M5)
 
-`Idempotency-Key` is scoped per endpoint, retained 24 h. A repeat insert hits the partial unique index; the
-handler catches the conflict and returns the existing event. Never return `500` for a duplicate.
-
-**Current behaviour (M1):** the header is accepted for forward compatibility and ignored. No key is stored,
-so a repeat request creates a second event with a new `event_id`. The unique index exists in the schema but
-stays unused. Do not describe ingest as idempotent until this section is implemented and its acceptance
-criterion is ticked.
+`Idempotency-Key` is scoped to tenant and endpoint. A separate 24-hour receipt stores digests of the
+key and exact raw body/effective type. One transaction serializes identical keys, resolves live receipts
+before quota, and writes the event/receipt atomically. Matches return `200` and the original ID without
+quota/publication; conflicts return `409`. Expiry permits a new admission while preserving old history.
+This supersedes the old unused event-column/index sketch; see ADR 0007 and the tenant guide.
 
 ### 9.6 Ordering (M6, opt-in)
 
@@ -562,8 +574,9 @@ global, not per tenant, and not available for events that have been replayed out
 
 ### 9.7 Rate limiting (M5)
 
-Token bucket per tenant in Redis: `ingest_rate` (default 500/s, burst 1000) and `delivery_concurrency`
-(default 50). Exceeding ingest returns `429` with `Retry-After`. If Redis is unavailable, rate limiting
+Redis-time token bucket per tenant: `ingest_rate` (default 500/s, burst 1000). Delivery concurrency
+(default 50) is enforced by PostgreSQL tenant locks and live leases across processes, independently of
+Redis availability. Exceeding ingest returns `429` with `Retry-After`. If Redis is unavailable, rate limiting
 fails open and increments `eventrelay_ratelimit_degraded_total`. Failing closed would turn a cache outage
 into an outage of the product.
 
@@ -719,7 +732,7 @@ overrides require documented configuration and an ADR before implementation.
 **Deliverable:** event list/detail/attempt endpoints, replay, and a React dashboard showing endpoint
 delivery evidence, recent events, attempt timelines and a replay button, with guarded endpoint recovery.
 
-Status: **Implemented and verified locally/in CI; PR #4 open for review.** Follow the
+Status: **Complete and merged through PR #4; local/branch/main CI passed.** Follow the
 [M4 requirements](phases/M4.md), accepted [ADR 0006](adr/0006-m4-replay-and-inspection.md),
 [usage/upgrade guide](guides/inspection-and-replay.md) and
 [validation record](testing/m4-inspection-replay-dashboard.md). The locked frontend audit passes after
@@ -744,14 +757,24 @@ integration CI now runs the container restart case separately against its own se
 **Deliverable:** tenants, API keys (hashed, prefix lookup), per-tenant rate limits, idempotency keys, key
 rotation with two active secrets.
 
+Status: **Implemented and locally verified; branch published; final M5 CI pending.** Follow
+[M5 requirements](phases/M5.md) and [ADR 0007](adr/0007-m5-tenancy-keys-limits-and-rotation.md),
+which supersedes the single-tenant/static-management and ignored-idempotency M1 decisions.
+Its separate receipt table and PostgreSQL delivery cap supersede the older 9.5/9.7 sketches;
+all M2/M3 retry/fencing and M4 inspection/cycle contracts remain required. See the
+[validation record](testing/m5-tenancy-admission-rotation.md) and
+[usage/upgrade guide](guides/tenants-keys-admission-and-rotation.md).
+
 **Acceptance criteria**
 
-- [ ] A key from tenant A cannot read tenant B's events (integration test proves it)
-- [ ] Revoked keys return `401` immediately
-- [ ] Duplicate `Idempotency-Key` returns `200` with the original `event_id`
-- [ ] Ingest above the limit returns `429` with `Retry-After`
-- [ ] Redis down: ingestion still succeeds (fail-open) and the degraded metric increments
-- [ ] Secrets are never returned after creation; only the prefix is listed
+- [x] A key from tenant A cannot read tenant B's events (integration test proves it)
+- [x] Revoked keys return `401` immediately
+- [x] Duplicate `Idempotency-Key` returns `200` with the original `event_id`
+- [x] Ingest above the limit returns `429` with `Retry-After`
+- [x] Redis down: ingestion still succeeds (fail-open) and the degraded metric increments
+- [x] Secrets are never returned after creation; only the prefix is listed
+- [x] Current bounded delivery/load gate passes (two consecutive native runs; unchanged budget)
+- [ ] Published final M5 CI passes before merge readiness
 
 ### M6 — Production posture
 
@@ -955,7 +978,7 @@ the documented backoff, jitter, Retry-After and stable terminal reasons in merge
 [audit corrections and verification](testing/m3-audit-fixes.md) are recorded locally. M4 inspection,
 endpoint recovery, replay and UI are implemented with [recorded evidence](testing/m4-inspection-replay-dashboard.md).
 The M4 branch is pushed; the locked frontend audit and physical Redis restart test pass locally
-and in GitHub CI. All seven jobs pass and PR #4 is open for review.
+and in GitHub CI. All seven jobs passed and PR #4 is merged; main CI also passed on `3d6bd75`.
 Tenancy, API keys and production posture remain future milestones.
 
 **Rules:** update implemented/not_implemented, README and CHANGELOG together. Never claim
@@ -989,6 +1012,7 @@ For a new maintainer or a new AI session, in order:
 4. Check the milestone table in section 12 and the checkboxes inside the current milestone. Those checkboxes
    are the definition of done.
 5. Read `docs/adr/` before proposing a design change.
+   M5 requirements are in [phases/M5.md](phases/M5.md); ADR 0007 is accepted before implementation.
    M4 requirements/evidence are in [phases/M4.md](phases/M4.md); ADR 0006 is accepted. Preserve M3
    policy/fencing, the cycle/cutover contracts and the remaining CI/acceptance gates.
 6. Pick the next unchecked item in the current milestone, in backlog order. Do not skip ahead to a later

@@ -49,6 +49,9 @@ func run() error {
 			return err
 		}
 	}
+	if err := st.RequireCurrentSchema(start); err != nil {
+		return err
+	}
 	transport, err := stream.Open(cfg.RedisURL)
 	if err != nil {
 		return err

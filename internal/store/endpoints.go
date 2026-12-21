@@ -15,18 +15,24 @@ import (
 // IngestSecret verifies events sent *to* EventRelay by the producer.
 // DeliverySecret signs events sent *from* EventRelay to URL.
 type Endpoint struct {
-	ID             uuid.UUID
-	TenantID       uuid.UUID
-	URL            string
-	Description    string
-	IngestSecret   []byte
-	DeliverySecret []byte
-	Enabled        bool
-	MaxAttempts    int16
-	Ordered        bool
-	CreatedAt      time.Time
-	UpdatedAt      time.Time
-	Revision       int32
+	ID                     uuid.UUID
+	TenantID               uuid.UUID
+	URL                    string
+	Description            string
+	IngestSecret           []byte `json:"-"`
+	DeliverySecret         []byte `json:"-"`
+	IngestSecretPrevious   []byte `json:"-"`
+	DeliverySecretPrevious []byte `json:"-"`
+	PreviousExpiresAt      *time.Time
+	TenantDisabled         bool
+	IngestRate             int
+	IngestBurst            int
+	Enabled                bool
+	MaxAttempts            int16
+	Ordered                bool
+	CreatedAt              time.Time
+	UpdatedAt              time.Time
+	Revision               int32
 }
 
 // CreateEndpointInput is the caller-supplied part of an endpoint.
@@ -104,9 +110,12 @@ func (s *Store) ListEndpoints(ctx context.Context, tenantID uuid.UUID) ([]Endpoi
 // there is deliberately no tenant filter here.
 func (s *Store) EndpointByID(ctx context.Context, id uuid.UUID) (Endpoint, error) {
 	const q = `
-		SELECT ` + endpointColumns + `, ingest_secret, delivery_secret
-		FROM endpoints
-		WHERE id = $1::uuid`
+		SELECT p.id::text,p.tenant_id::text,p.url,p.description,p.enabled,
+		p.max_attempts,p.ordered,p.created_at,p.updated_at,p.revision,p.ingest_secret,p.delivery_secret,
+		CASE WHEN p.secrets_previous_expires_at>clock_timestamp() THEN p.ingest_secret_previous END,
+		CASE WHEN p.secrets_previous_expires_at>clock_timestamp() THEN p.delivery_secret_previous END,
+		p.secrets_previous_expires_at,NOT t.enabled,t.ingest_rate,t.ingest_burst
+		FROM endpoints p JOIN tenants t ON t.id=p.tenant_id WHERE p.id=$1::uuid`
 
 	var e Endpoint
 	row := s.pool.QueryRow(ctx, q, id.String())
@@ -114,6 +123,7 @@ func (s *Store) EndpointByID(ctx context.Context, id uuid.UUID) (Endpoint, error
 		&e.ID, &e.TenantID, &e.URL, &e.Description, &e.Enabled,
 		&e.MaxAttempts, &e.Ordered, &e.CreatedAt, &e.UpdatedAt, &e.Revision,
 		&e.IngestSecret, &e.DeliverySecret,
+		&e.IngestSecretPrevious, &e.DeliverySecretPrevious, &e.PreviousExpiresAt, &e.TenantDisabled, &e.IngestRate, &e.IngestBurst,
 	)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Endpoint{}, ErrNotFound

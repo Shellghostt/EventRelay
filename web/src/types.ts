@@ -1,6 +1,8 @@
 export interface Session {
   csrf_nonce: string;
   expires_at: string;
+  tenant_id?: string;
+  tenant_name?: string;
 }
 export interface Endpoint {
   id: string;

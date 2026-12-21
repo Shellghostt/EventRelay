@@ -1,5 +1,6 @@
 .git
 .codegraph
+.tmp
 .env
 .env.*
 bin

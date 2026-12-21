@@ -279,6 +279,9 @@ export function App() {
                 : "Endpoint inspection"}
           </span>
           <div>
+            <span className="session-expiry" data-testid="tenant-scope">
+              {session.tenant_name ?? "Default tenant"}
+            </span>
             <span className="session-expiry">
               Session ends {new Date(session.expires_at).toLocaleTimeString()}
             </span>
@@ -340,7 +343,7 @@ function Overview({ unauthorized }: { unauthorized: () => void }) {
             Destinations, accepted events and the next scheduled attempt.
           </p>
         </div>
-        <span className="environment">M4 · LOCAL CONSOLE</span>
+        <span className="environment">LOCAL CONSOLE</span>
       </div>
       <section className="panel" aria-labelledby="endpoints-title">
         <div className="panel-heading">

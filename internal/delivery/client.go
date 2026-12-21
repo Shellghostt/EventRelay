@@ -110,7 +110,7 @@ func (c *Client) Deliver(ctx context.Context, l store.Lease) (result store.Attem
 	req.Header.Set("X-EventRelay-Event-Id", l.Event.ID.String())
 	req.Header.Set("X-EventRelay-Attempt", strconv.Itoa(int(l.Event.AttemptCount)))
 	req.Header.Set("X-Event-Type", l.Event.EventType)
-	req.Header.Set(hmacsign.HeaderName, hmacsign.Header(l.Endpoint.DeliverySecret, time.Now().Unix(), l.Event.Payload))
+	req.Header.Set(hmacsign.HeaderName, hmacsign.HeaderWithPrevious(l.Endpoint.DeliverySecret, l.Endpoint.DeliverySecretPrevious, time.Now().Unix(), l.Event.Payload))
 	resp, err := c.http.Do(req)
 	if err != nil {
 		if errors.Is(err, errBlockedAddress) {

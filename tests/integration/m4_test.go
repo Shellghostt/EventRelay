@@ -344,8 +344,8 @@ func TestM4InspectionTimeoutAndResponseLimit(t *testing.T) {
 	if err = tx.Rollback(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = h.SQL.Exec(ctx, `INSERT INTO events(tenant_id,endpoint_id,event_type,payload,last_error)
-		SELECT $1,$2,'bounded','{}',repeat('🦉',2048) FROM generate_series(1,200)`, ep.TenantID, ep.ID); err != nil {
+	if _, err = h.SQL.Exec(ctx, `WITH runtime AS MATERIALIZED (SELECT set_config('eventrelay.api_schema_version','5',true)) INSERT INTO events(tenant_id,endpoint_id,event_type,payload,last_error)
+		SELECT $1,$2,'bounded','{}',repeat('🦉',2048) FROM generate_series(1,200),runtime`, ep.TenantID, ep.ID); err != nil {
 		t.Fatal(err)
 	}
 	w := m4Request(t, router, "GET", "/v1/events?view=summary&limit=200", "", true, 503)

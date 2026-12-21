@@ -9,6 +9,20 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Added
 
+- [M5 requirements](docs/phases/M5.md) and accepted
+  [ADR 0007](docs/adr/0007-m5-tenancy-keys-limits-and-rotation.md), prepared before runtime changes.
+  M4 PR #4 and successful main CI form the verified baseline.
+- M5 tenant bootstrap/recovery and scoped API keys with bounded fixed-parameter Argon2id, immediate
+  bearer/browser revocation and tenant-scoped inspection, cursors and mutations (ER-026–ER-027).
+- Durable 24-hour idempotency receipts with 200 duplicates/409 conflicts, atomic event admission,
+  per-tenant Redis buckets and PostgreSQL delivery lease caps (ER-028–ER-029).
+- Revision-guarded two-generation signing-secret rotation, bounded cleanup and migration 0005
+  ownership/runtime fences (ER-030). Stop/drain M4 API/workers before migrating.
+- [M5 validation](docs/testing/m5-tenancy-admission-rotation.md),
+  [usage/upgrade guide](docs/guides/tenants-keys-admission-and-rotation.md), API contracts, dependency
+  license inventory and browser tenant checks. The unchanged native 10,000-delivery/60-second load
+  gate passes after transaction pipelining. The branch is published; final M5 CI is pending.
+
 - M4 inspection, endpoint recovery, replay and an embedded React dashboard (ER-021–ER-025/ER-021A,
   accepted [ADR 0006](docs/adr/0006-m4-replay-and-inspection.md)). Secret-free detail, bounded attempt/cycle
   pages, observed 24-hour statistics, compatible list extensions and guarded replay preserve event identity
@@ -98,7 +112,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Planned
 
-- M5 tenancy, API keys, rate limits and idempotency; M6 production posture and retention.
+- M5 publication and final CI; M6 production posture and retention.
 
 ## [0.1.0] - 2026-11-13
 

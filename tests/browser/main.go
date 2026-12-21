@@ -23,8 +23,10 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/shellghostt/eventrelay/internal/api"
+	"github.com/shellghostt/eventrelay/internal/auth"
 	"github.com/shellghostt/eventrelay/internal/config"
 	"github.com/shellghostt/eventrelay/internal/delivery"
+	"github.com/shellghostt/eventrelay/internal/ratelimit"
 	"github.com/shellghostt/eventrelay/internal/retry"
 	"github.com/shellghostt/eventrelay/internal/store"
 	"github.com/shellghostt/eventrelay/internal/stream"
@@ -205,6 +207,41 @@ func run() (runErr error) {
 	if _, err = s.InsertEvent(ctx, tenant, disabled.ID, "sandbox.pending", []byte(`{"fixture":"synthetic"}`), ""); err != nil {
 		return err
 	}
+	// A separate tenant and temporary key exercise M5 browser identity. These
+	// credentials exist only in this loopback fixture and its isolated schema.
+	key, err := auth.Generate(ctx)
+	if err != nil {
+		return err
+	}
+	other, keyRow, err := s.CreateTenant(ctx, "M5 tenant", 500, 1000, 50, store.NewAPIKey{Prefix: key.Prefix, Hash: key.Hash, Label: "browser-fixture"})
+	clear(key.Hash)
+	if err != nil {
+		return err
+	}
+	otherEndpoint, err := s.CreateEndpoint(ctx, store.CreateEndpointInput{TenantID: other.ID, URL: target.URL, Description: "Tenant-only endpoint", IngestSecret: []byte("other-ingest"), DeliverySecret: []byte("other-delivery"), MaxAttempts: 8})
+	if err != nil {
+		return err
+	}
+	otherEvent, err := s.InsertEvent(ctx, other.ID, otherEndpoint.ID, "tenant.only", []byte(`{"scope":"other-tenant"}`), "")
+	if err != nil {
+		return err
+	}
+	otherLease, err := s.Claim(ctx, other.ID, otherEvent.ID, "m5-browser-seed", time.Minute)
+	if err != nil {
+		return err
+	}
+	if err = s.Finish(ctx, otherLease, store.AttemptResult{Outcome: "success", Status: 204}, nil); err != nil {
+		return err
+	}
+	fixtures["m5_key"] = key.Value
+	fixtures["m5_key_id"] = keyRow.ID.String()
+	fixtures["m5_endpoint"] = otherEndpoint.ID.String()
+	fixtures["m5_event"] = otherEvent.ID.String()
+	limiter, err := ratelimit.Open(redisURL, transport.Key)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = limiter.Close() }()
 	client := delivery.New(time.Second, true)
 	defer client.Close()
 	w := worker.Worker{Store: s, Stream: transport, Client: client, Log: slog.New(slog.NewTextHandler(io.Discard, nil)), Concurrency: 1, LeaseDuration: 2 * time.Second, SweepInterval: 50 * time.Millisecond}
@@ -216,7 +253,7 @@ func run() (runErr error) {
 			fmt.Fprintln(os.Stderr, "browser fixture worker:", workerErr)
 		}
 	}()
-	router := api.NewRouter(api.Deps{Store: s, Publisher: transport, Config: config.Config{AdminToken: "m4-browser-synthetic-token", MaxPayloadBytes: 256 << 10, SignatureTolerance: 5 * time.Minute}, Log: slog.New(slog.NewTextHandler(io.Discard, nil))})
+	router := api.NewRouter(api.Deps{Store: s, Publisher: transport, Config: config.Config{AdminToken: "m4-browser-synthetic-token", MaxPayloadBytes: 256 << 10, SignatureTolerance: 5 * time.Minute}, Log: slog.New(slog.NewTextHandler(io.Discard, nil)), Limiter: limiter})
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /__test/fixture", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")

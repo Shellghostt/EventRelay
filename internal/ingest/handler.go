@@ -11,6 +11,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -19,6 +20,7 @@ import (
 
 	"github.com/shellghostt/eventrelay/internal/httpx"
 	"github.com/shellghostt/eventrelay/internal/observability"
+	"github.com/shellghostt/eventrelay/internal/ratelimit"
 	"github.com/shellghostt/eventrelay/internal/store"
 	"github.com/shellghostt/eventrelay/pkg/hmacsign"
 )
@@ -33,6 +35,14 @@ type EventWriter interface {
 	InsertEvent(ctx context.Context, tenantID, endpointID uuid.UUID, eventType string, payload []byte, idempotencyKey string) (store.Event, error)
 }
 
+type AtomicEventWriter interface {
+	AcceptEvent(context.Context, uuid.UUID, uuid.UUID, string, []byte, string, func(context.Context) error) (store.Event, bool, error)
+}
+
+type rateLimited struct{ wait time.Duration }
+
+func (e *rateLimited) Error() string { return "tenant ingestion rate exceeded" }
+
 type Publisher interface {
 	Publish(context.Context, store.Dispatch) error
 }
@@ -45,6 +55,7 @@ type Handler struct {
 	Tolerance       time.Duration
 	Now             func() time.Time
 	Publisher       Publisher
+	Limiter         ratelimit.Limiter
 }
 
 const maxEventTypeLength = 200
@@ -104,6 +115,10 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			"This endpoint is disabled and does not accept events.")
 		return
 	}
+	if endpoint.TenantDisabled {
+		h.reject(w, 404, "endpoint-not-found", "Endpoint not found", "No endpoint exists with that id.")
+		return
+	}
 
 	now := time.Now
 	if h.Now != nil {
@@ -117,7 +132,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if err := hmacsign.Verify(endpoint.IngestSecret, signatureHeader, body, now(), h.Tolerance); err != nil {
+	if err := hmacsign.VerifyWithPrevious(endpoint.IngestSecret, endpoint.IngestSecretPrevious, signatureHeader, body, now(), h.Tolerance); err != nil {
 		switch {
 		case errors.Is(err, hmacsign.ErrExpired):
 			h.reject(w, http.StatusUnauthorized, "expired-signature", "Expired signature",
@@ -155,25 +170,97 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Idempotency-Key is accepted from M5 onwards. Passing an empty value keeps
-	// the unique index unused rather than turning a duplicate into a 500.
-	event, err := h.Events.InsertEvent(
-		r.Context(), endpoint.TenantID, endpoint.ID, eventType, body, "",
-	)
+	key := ""
+	if values, exists := r.Header["Idempotency-Key"]; exists {
+		if len(values) != 1 || len(values[0]) < 1 || len(values[0]) > 128 {
+			h.reject(w, 400, "invalid-idempotency-key", "Invalid idempotency key", "Provide one nonempty printable key of at most 128 bytes.")
+			return
+		}
+		key = values[0]
+		for _, b := range []byte(key) {
+			if b < 32 || b > 126 {
+				h.reject(w, 400, "invalid-idempotency-key", "Invalid idempotency key", "Use printable ASCII.")
+				return
+			}
+		}
+	}
+	admit := func(ctx context.Context) error {
+		if h.Limiter == nil {
+			observability.RateLimitDegraded.Inc()
+			return nil
+		}
+		rate, burst := endpoint.IngestRate, endpoint.IngestBurst
+		if rate < 1 {
+			rate = 500
+		}
+		if burst < 1 {
+			burst = 1000
+		}
+		decision, err := h.Limiter.Allow(ctx, endpoint.TenantID, rate, burst)
+		if err != nil {
+			return err
+		}
+		if decision.Degraded {
+			observability.RateLimitDegraded.Inc()
+		}
+		if !decision.Allowed {
+			return &rateLimited{wait: decision.RetryAfter}
+		}
+		return nil
+	}
+	var event store.Event
+	created := true
+	if atomic, ok := h.Events.(AtomicEventWriter); ok {
+		event, created, err = atomic.AcceptEvent(r.Context(), endpoint.TenantID, endpoint.ID, eventType, body, key, admit)
+	} else {
+		if key != "" {
+			h.reject(w, 503, "admission-unavailable", "Admission unavailable", "The durable idempotency backend is required.")
+			return
+		}
+		if err = admit(r.Context()); err == nil {
+			event, err = h.Events.InsertEvent(r.Context(), endpoint.TenantID, endpoint.ID, eventType, body, "")
+		}
+	}
 	if err != nil {
+		var limited *rateLimited
+		switch {
+		case errors.As(err, &limited):
+			seconds := int((limited.wait + time.Second - 1) / time.Second)
+			if seconds < 1 {
+				seconds = 1
+			}
+			w.Header().Set("Retry-After", strconv.Itoa(seconds))
+			h.reject(w, 429, "rate-limited", "Rate limited", "Retry after the indicated delay.")
+			return
+		case errors.Is(err, store.ErrIdempotencyConflict):
+			h.reject(w, 409, "idempotency-conflict", "Idempotency conflict", "This key was used for a different event request.")
+			return
+		case errors.Is(err, store.ErrNotFound):
+			h.reject(w, 409, "endpoint-disabled", "Endpoint unavailable", "The endpoint no longer accepts events.")
+			return
+		case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
+			h.reject(w, 503, "admission-unavailable", "Admission unavailable", "Retry the request.")
+			return
+		}
 		h.reject(w, http.StatusInternalServerError, "internal", "Internal error", "")
 		return
 	}
 
-	observability.IngestTotal.WithLabelValues("accepted").Inc()
-	if h.Publisher != nil {
+	result := "accepted"
+	status := http.StatusAccepted
+	if !created {
+		result = "duplicate"
+		status = http.StatusOK
+	}
+	observability.IngestTotal.WithLabelValues(result).Inc()
+	if created && h.Publisher != nil {
 		publishCtx, cancel := context.WithTimeout(r.Context(), 100*time.Millisecond)
 		if err := h.Publisher.Publish(publishCtx, store.Dispatch{TenantID: event.TenantID, EventID: event.ID}); err != nil {
 			observability.PublishFailures.Inc()
 		}
 		cancel()
 	}
-	httpx.JSON(w, http.StatusAccepted, map[string]any{
+	httpx.JSON(w, status, map[string]any{
 		"event_id": event.ID.String(),
 		"status":   event.Status,
 	})

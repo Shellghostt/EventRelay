@@ -10,6 +10,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
+	"github.com/shellghostt/eventrelay/internal/auth"
 	"github.com/shellghostt/eventrelay/internal/store"
 )
 
@@ -82,7 +83,7 @@ func (s *server) eventDetail(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	e, err := s.store.EventDetailByID(r.Context(), uuid.MustParse(store.DefaultTenantID), id)
+	e, err := s.store.EventDetailByID(r.Context(), auth.TenantID(r.Context()), id)
 	if err != nil {
 		s.inspectionError(w, err)
 		return
@@ -114,7 +115,7 @@ func (s *server) numberedPage(w http.ResponseWriter, r *http.Request, initial in
 	if !ok {
 		return uuid.Nil, 0, 0, "", false
 	}
-	scope := cursorScope(r.URL.Path, nil)
+	scope := cursorScope(r.URL.Path, auth.TenantID(r.Context()), nil)
 	position, err := s.decodeBoundCursor(r.URL.Query().Get("cursor"), scope)
 	after := initial
 	if err == nil && position != "" {
@@ -137,7 +138,7 @@ func (s *server) attempts(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	items, next, err := s.store.ListAttempts(r.Context(), uuid.MustParse(store.DefaultTenantID), id, after, limit)
+	items, next, err := s.store.ListAttempts(r.Context(), auth.TenantID(r.Context()), id, after, limit)
 	if err != nil {
 		s.inspectionError(w, err)
 		return
@@ -150,7 +151,7 @@ func (s *server) cycles(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	items, next, err := s.store.ListCycles(r.Context(), uuid.MustParse(store.DefaultTenantID), id, after, limit)
+	items, next, err := s.store.ListCycles(r.Context(), auth.TenantID(r.Context()), id, after, limit)
 	if err != nil {
 		s.inspectionError(w, err)
 		return
@@ -171,7 +172,7 @@ func (s *server) endpointDetail(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	e, err := s.store.EndpointDetail(r.Context(), uuid.MustParse(store.DefaultTenantID), id)
+	e, err := s.store.EndpointDetail(r.Context(), auth.TenantID(r.Context()), id)
 	if err != nil {
 		s.inspectionError(w, err)
 		return
@@ -184,7 +185,7 @@ func (s *server) endpointStats(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	stats, err := s.store.EndpointStats(r.Context(), uuid.MustParse(store.DefaultTenantID), id)
+	stats, err := s.store.EndpointStats(r.Context(), auth.TenantID(r.Context()), id)
 	if err != nil {
 		s.inspectionError(w, err)
 		return
@@ -197,7 +198,7 @@ func (s *server) endpointPage(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	scope := cursorScope(r.URL.Path, nil)
+	scope := cursorScope(r.URL.Path, auth.TenantID(r.Context()), nil)
 	encoded, err := s.decodeBoundCursor(r.URL.Query().Get("cursor"), scope)
 	var before *store.Cursor
 	if err == nil {
@@ -207,7 +208,7 @@ func (s *server) endpointPage(w http.ResponseWriter, r *http.Request) {
 		writeProblem(w, 422, "invalid-cursor", "Invalid cursor", "The cursor must match this route.")
 		return
 	}
-	items, next, err := s.store.ListEndpointPage(r.Context(), uuid.MustParse(store.DefaultTenantID), limit, before)
+	items, next, err := s.store.ListEndpointPage(r.Context(), auth.TenantID(r.Context()), limit, before)
 	if err != nil {
 		s.inspectionError(w, err)
 		return
@@ -249,7 +250,7 @@ func (s *server) patchEndpoint(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	e, err := s.store.UpdateEndpoint(r.Context(), uuid.MustParse(store.DefaultTenantID), id, store.EndpointPatch{ExpectedRevision: *req.ExpectedRevision, URL: req.URL, Enabled: req.Enabled})
+	e, err := s.store.UpdateEndpoint(r.Context(), auth.TenantID(r.Context()), id, store.EndpointPatch{ExpectedRevision: *req.ExpectedRevision, URL: req.URL, Enabled: req.Enabled})
 	if err != nil {
 		s.inspectionError(w, err)
 		return
@@ -272,7 +273,7 @@ func (s *server) replay(w http.ResponseWriter, r *http.Request) {
 		writeProblem(w, 422, "invalid-body", "Invalid request body", "expected_replay_count must be a nonnegative integer.")
 		return
 	}
-	e, err := s.store.Replay(r.Context(), uuid.MustParse(store.DefaultTenantID), id, *req.ExpectedReplayCount)
+	e, err := s.store.Replay(r.Context(), auth.TenantID(r.Context()), id, *req.ExpectedReplayCount)
 	if err != nil {
 		s.inspectionError(w, err)
 		return

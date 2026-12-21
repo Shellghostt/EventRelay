@@ -55,7 +55,7 @@ test("authenticated overview, pagination, keyboard access and real screenshot", 
   await page.getByRole("heading", { name: "Relay overview." }).click();
   await page.setViewportSize({ width: 1440, height: 1700 });
   await page.screenshot({
-    path: "../docs/images/dashboard-m4.png",
+    path: "test-results/dashboard-overview.png",
   });
   await page.setViewportSize({ width: 1440, height: 1100 });
   const events = page.getByRole("region", { name: "Recent events" });
