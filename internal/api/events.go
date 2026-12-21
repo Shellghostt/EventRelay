@@ -9,6 +9,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/shellghostt/eventrelay/internal/auth"
 	"github.com/shellghostt/eventrelay/internal/httpx"
 	"github.com/shellghostt/eventrelay/internal/store"
 )
@@ -123,7 +124,7 @@ func (s *server) listEvents(w http.ResponseWriter, r *http.Request) {
 	if filter.To != nil {
 		toScope = filter.To.UTC().Format(time.RFC3339Nano)
 	}
-	scope := cursorScope(r.URL.Path, map[string]string{"view": view, "status": filter.Status, "endpoint_id": endpointScope, "from": fromScope, "to": toScope})
+	scope := cursorScope(r.URL.Path, auth.TenantID(r.Context()), map[string]string{"view": view, "status": filter.Status, "endpoint_id": endpointScope, "from": fromScope, "to": toScope})
 	encodedCursor := query.Get("cursor")
 	var err error
 	if bound {
@@ -146,9 +147,9 @@ func (s *server) listEvents(w http.ResponseWriter, r *http.Request) {
 	var events []store.Event
 	var next *store.Cursor
 	if summary {
-		events, next, err = s.store.ListEventSummaries(ctx, uuid.MustParse(store.DefaultTenantID), filter)
+		events, next, err = s.store.ListEventSummaries(ctx, auth.TenantID(r.Context()), filter)
 	} else {
-		events, next, err = s.store.ListEvents(ctx, uuid.MustParse(store.DefaultTenantID), filter)
+		events, next, err = s.store.ListEvents(ctx, auth.TenantID(r.Context()), filter)
 	}
 	if err != nil {
 		s.inspectionError(w, err)

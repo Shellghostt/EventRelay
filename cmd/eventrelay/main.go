@@ -17,6 +17,7 @@ import (
 	"github.com/shellghostt/eventrelay/internal/api"
 	"github.com/shellghostt/eventrelay/internal/config"
 	"github.com/shellghostt/eventrelay/internal/observability"
+	"github.com/shellghostt/eventrelay/internal/ratelimit"
 	"github.com/shellghostt/eventrelay/internal/store"
 	"github.com/shellghostt/eventrelay/internal/stream"
 	"github.com/shellghostt/eventrelay/migrations"
@@ -67,15 +68,23 @@ func run() error {
 		}
 		log.Info("migrations applied")
 	}
+	if err := st.RequireCurrentSchema(startCtx); err != nil {
+		return err
+	}
 
 	transport, err := stream.Open(cfg.RedisURL)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = transport.Close() }()
+	limiter, err := ratelimit.Open(cfg.RedisURL, transport.Key)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = limiter.Close() }()
 	srv := &http.Server{
 		Addr:              cfg.HTTPAddr,
-		Handler:           api.NewRouter(api.Deps{Store: st, Config: cfg, Log: log, Publisher: transport, RedisPing: transport.Ping}),
+		Handler:           api.NewRouter(api.Deps{Store: st, Config: cfg, Log: log, Publisher: transport, RedisPing: transport.Ping, Limiter: limiter}),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       30 * time.Second,
 		WriteTimeout:      30 * time.Second,

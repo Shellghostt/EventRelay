@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"crypto/subtle"
 	"encoding/base64"
+	"errors"
 	"io/fs"
 	"net/http"
 	"net/netip"
@@ -14,8 +15,11 @@ import (
 	"time"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/google/uuid"
+	"github.com/shellghostt/eventrelay/internal/auth"
 	"github.com/shellghostt/eventrelay/internal/config"
 	"github.com/shellghostt/eventrelay/internal/dashboard"
+	"github.com/shellghostt/eventrelay/internal/store"
 )
 
 const dashboardCookie = "eventrelay_dashboard"
@@ -23,10 +27,11 @@ const dashboardLifetime = 30 * time.Minute
 const dashboardSessionLimit = 256
 
 type browserSession struct {
-	ID      string
-	Nonce   string
-	Expires time.Time
-	Secure  bool
+	ID        string
+	Nonce     string
+	Expires   time.Time
+	Secure    bool
+	Principal auth.Principal
 }
 
 type dashboardSessions struct {
@@ -76,6 +81,10 @@ func (s *server) mountDashboard(r chi.Router) {
 			r.Group(func(r chi.Router) {
 				r.Use(s.requireDashboardSession)
 				r.Get("/session", s.dashboardSession)
+				r.Get("/api-keys", s.listAPIKeys)
+				r.Post("/api-keys", s.createAPIKey)
+				r.Delete("/api-keys/{id}", s.revokeAPIKey)
+				r.Post("/endpoints/{id}/rotate-secrets", s.rotateSecrets)
 				r.Post("/logout", s.dashboardLogout)
 				r.Get("/endpoints", s.listEndpoints)
 				r.Get("/endpoints/{id}", s.endpointDetail)
@@ -145,8 +154,13 @@ func (s *server) dashboardLogin(w http.ResponseWriter, r *http.Request) {
 	if !decodeMutation(w, r, &req) {
 		return
 	}
-	if s.cfg.AdminToken == "" || subtle.ConstantTimeCompare([]byte(req.Token), []byte(s.cfg.AdminToken)) != 1 {
-		writeProblem(w, 401, "unauthorized", "Unauthorized", "The management token was not accepted.")
+	principal, authErr := s.credential(r.Context(), req.Token)
+	if authErr != nil {
+		if errors.Is(authErr, auth.ErrInvalid) {
+			writeProblem(w, 401, "unauthorized", "Unauthorized", "The management token was not accepted.")
+		} else {
+			credentialProblem(w, authErr)
+		}
 		return
 	}
 	id, err := randomSessionValue()
@@ -160,7 +174,7 @@ func (s *server) dashboardLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	origin, _ := s.dashboardOrigin(r)
-	session := browserSession{ID: id, Nonce: nonce, Expires: s.sessions.now().Add(dashboardLifetime), Secure: strings.HasPrefix(origin, "https://")}
+	session := browserSession{ID: id, Nonce: nonce, Expires: s.sessions.now().Add(dashboardLifetime), Secure: strings.HasPrefix(origin, "https://"), Principal: principal}
 	s.sessions.mu.Lock()
 	for key, item := range s.sessions.items {
 		if !s.sessions.now().Before(item.Expires) {
@@ -178,7 +192,7 @@ func (s *server) dashboardLogin(w http.ResponseWriter, r *http.Request) {
 	s.sessions.items[id] = session
 	s.sessions.mu.Unlock()
 	setDashboardCookie(w, session)
-	inspectionJSON(w, 200, map[string]any{"csrf_nonce": session.Nonce, "expires_at": session.Expires})
+	inspectionJSON(w, 200, sessionResponse(session))
 }
 
 func (s *server) requireDashboardSession(next http.Handler) http.Handler {
@@ -199,6 +213,30 @@ func (s *server) requireDashboardSession(next http.Handler) http.Handler {
 			writeProblem(w, 401, "unauthorized", "Session expired", "Sign in to the dashboard again.")
 			return
 		}
+		if session.Principal.TenantID == uuid.Nil {
+			credentialProblem(w, auth.ErrInvalid)
+			return
+		}
+		if !session.Principal.Bootstrap {
+			if s.store == nil {
+				credentialProblem(w, auth.ErrUnavailable)
+				return
+			}
+			ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
+			err := s.store.ActiveAPIKey(ctx, session.Principal.TenantID, session.Principal.KeyID, true)
+			cancel()
+			if err != nil {
+				if errors.Is(err, store.ErrNotFound) {
+					s.sessions.mu.Lock()
+					delete(s.sessions.items, cookie.Value)
+					s.sessions.mu.Unlock()
+					credentialProblem(w, auth.ErrInvalid)
+				} else {
+					credentialProblem(w, auth.ErrUnavailable)
+				}
+				return
+			}
+		}
 		if r.Method != http.MethodGet && r.Method != http.MethodHead {
 			if !s.checkDashboardOrigin(w, r) {
 				return
@@ -208,13 +246,18 @@ func (s *server) requireDashboardSession(next http.Handler) http.Handler {
 				return
 			}
 		}
-		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), sessionContextKey{}, session)))
+		ctx := context.WithValue(r.Context(), sessionContextKey{}, session)
+		next.ServeHTTP(w, r.WithContext(auth.WithPrincipal(ctx, session.Principal)))
 	})
 }
 
 func (s *server) dashboardSession(w http.ResponseWriter, r *http.Request) {
 	item := r.Context().Value(sessionContextKey{}).(browserSession)
-	inspectionJSON(w, 200, map[string]any{"csrf_nonce": item.Nonce, "expires_at": item.Expires})
+	inspectionJSON(w, 200, sessionResponse(item))
+}
+
+func sessionResponse(s browserSession) map[string]any {
+	return map[string]any{"csrf_nonce": s.Nonce, "expires_at": s.Expires, "tenant_id": s.Principal.TenantID, "tenant_name": s.Principal.TenantName}
 }
 
 func (s *server) dashboardLogout(w http.ResponseWriter, r *http.Request) {

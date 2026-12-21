@@ -27,9 +27,9 @@ type boundPosition struct {
 	Position string `json:"position"`
 }
 
-func cursorScope(rpath string, filters map[string]string) string {
+func cursorScope(rpath string, tenant uuid.UUID, filters map[string]string) string {
 	encoded, _ := json.Marshal(filters)
-	return rpath + "|" + store.DefaultTenantID + "|" + string(encoded)
+	return rpath + "|" + tenant.String() + "|" + string(encoded)
 }
 
 func (s *server) encodeBoundCursor(scope, position string) string {
