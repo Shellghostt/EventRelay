@@ -23,15 +23,7 @@ var ErrLeaseLost = errors.New("delivery lease expired or replaced")
 // beginDelivery marks every transition with the post-cutover runtime version.
 // The marker is transaction-local; it never leaks into pooled connections.
 func (s *Store) beginDelivery(ctx context.Context) (pgx.Tx, error) {
-	tx, err := s.pool.Begin(ctx)
-	if err != nil {
-		return nil, err
-	}
-	if _, err = tx.Exec(ctx, `SELECT set_config('eventrelay.worker_schema_version','4',true)`); err != nil {
-		_ = tx.Rollback(context.Background())
-		return nil, err
-	}
-	return tx, nil
+	return s.pool.BeginTx(ctx, pgx.TxOptions{BeginQuery: `BEGIN; SELECT set_config('eventrelay.worker_schema_version','5',true)`})
 }
 
 // Claim atomically leases one due event and records the start before any HTTP I/O.
@@ -53,27 +45,54 @@ func (s *Store) Claim(ctx context.Context, tenant, id uuid.UUID, worker string, 
 	if err != nil {
 		return Lease{}, err
 	}
-	// Share-lock configuration until the URL/revision snapshot is committed.
-	var ep Endpoint
-	err = tx.QueryRow(ctx, `SELECT url,delivery_secret,max_attempts,enabled,revision FROM endpoints
-		WHERE tenant_id=$1::uuid AND id=$2::uuid FOR SHARE`, tenant.String(), e.EndpointID.String()).Scan(&ep.URL, &ep.DeliverySecret, &ep.MaxAttempts, &ep.Enabled, &ep.Revision)
-	if err != nil {
-		return Lease{}, err
-	}
-	ep.ID = e.EndpointID
-	ep.TenantID = tenant
-	if !ep.Enabled {
+	// Serialize competing claims for this tenant. Ingest foreign-key locks remain
+	// compatible with NO KEY UPDATE, so the cap does not serialize all ingestion.
+	var enabled bool
+	var concurrency int
+	err = tx.QueryRow(ctx, `SELECT enabled,delivery_concurrency FROM tenants WHERE id=$1::uuid FOR NO KEY UPDATE`, tenant.String()).Scan(&enabled, &concurrency)
+	if errors.Is(err, pgx.ErrNoRows) {
 		return Lease{}, ErrNotFound
 	}
-	e, err = scanEvent(tx.QueryRow(ctx, `UPDATE events SET status='in_flight',leased_by=$3,
-		lease_expires_at=clock_timestamp()+$4::interval,attempt_count=attempt_count+1,
-		cycle_attempt_count=cycle_attempt_count+1 WHERE tenant_id=$1::uuid AND id=$2::uuid
-		RETURNING `+eventColumns, tenant.String(), id.String(), token, fmt.Sprintf("%f seconds", duration.Seconds())))
 	if err != nil {
 		return Lease{}, err
 	}
-	_, err = tx.Exec(ctx, `INSERT INTO delivery_attempts(event_id,attempt_no,started_at,outcome,cycle_no,cycle_attempt_no,endpoint_revision)
-		VALUES($1::uuid,$2,now(),'in_flight',$3,$4,$5)`, id.String(), e.AttemptCount, e.ReplayCount, e.CycleAttemptCount, ep.Revision)
+	if !enabled {
+		return Lease{}, ErrNotFound
+	}
+	// This statement starts after the tenant lock, so its live-lease snapshot
+	// includes the previous claimant's commit. Keep the endpoint share lock,
+	// quota gate, lease update and attempt insert in one round trip while holding
+	// that tenant lock. The attempt depends on the claimed row; no quota-denied
+	// claim can create an attempt. Project previous-secret expiry after acquiring
+	// the endpoint lock, including when that lock wait crosses the grace boundary.
+	var ep Endpoint
+	ep.ID = e.EndpointID
+	ep.TenantID = tenant
+	ep.Enabled = true
+	e, err = scanEvent(tx.QueryRow(ctx, `WITH claim_endpoint AS MATERIALIZED (
+		SELECT url,delivery_secret,max_attempts,revision,delivery_secret_previous,secrets_previous_expires_at
+		FROM endpoints WHERE tenant_id=$1::uuid AND id=$5::uuid AND enabled FOR SHARE
+	), claimed AS (
+		UPDATE events SET status='in_flight',leased_by=$3,
+		lease_expires_at=clock_timestamp()+$4::interval,attempt_count=attempt_count+1,
+		cycle_attempt_count=cycle_attempt_count+1 FROM claim_endpoint
+		WHERE tenant_id=$1::uuid AND id=$2::uuid AND
+		(SELECT count(*) FROM (SELECT 1 FROM events WHERE tenant_id=$1::uuid
+		AND status='in_flight' AND lease_expires_at>clock_timestamp() LIMIT $6) live)<$6
+		RETURNING `+eventColumns+`
+	), started AS (
+		INSERT INTO delivery_attempts(event_id,attempt_no,started_at,outcome,cycle_no,cycle_attempt_no,endpoint_revision)
+		SELECT c.id::uuid,c.attempt_count,now(),'in_flight',c.replay_count,c.cycle_attempt_count,p.revision
+		FROM claimed c CROSS JOIN claim_endpoint p RETURNING event_id
+	)
+	SELECT c.*,p.url,p.delivery_secret,p.max_attempts,p.revision,
+	CASE WHEN p.secrets_previous_expires_at>clock_timestamp() THEN p.delivery_secret_previous END,p.secrets_previous_expires_at
+	FROM claimed c CROSS JOIN claim_endpoint p WHERE EXISTS(SELECT 1 FROM started)`,
+		tenant.String(), id.String(), token, fmt.Sprintf("%f seconds", duration.Seconds()), ep.ID.String(), concurrency),
+		&ep.URL, &ep.DeliverySecret, &ep.MaxAttempts, &ep.Revision, &ep.DeliverySecretPrevious, &ep.PreviousExpiresAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Lease{}, ErrNotFound
+	}
 	if err != nil {
 		return Lease{}, err
 	}
@@ -193,11 +212,24 @@ type Dispatch struct {
 
 // Due claims a bounded page for publication. Redis loss is recovered from these rows.
 func (s *Store) Due(ctx context.Context, tenant uuid.UUID, limit int, interval time.Duration) ([]Dispatch, error) {
+	return s.due(ctx, tenant.String(), limit, interval)
+}
+
+// DueAll is privileged worker dispatch; public management never calls it.
+func (s *Store) DueAll(ctx context.Context, limit int, interval time.Duration) ([]Dispatch, error) {
+	return s.due(ctx, nil, limit, interval)
+}
+
+func (s *Store) due(ctx context.Context, tenant any, limit int, interval time.Duration) ([]Dispatch, error) {
+	if limit < 1 || limit > 256 {
+		limit = 256
+	}
 	rows, err := s.pool.Query(ctx, `UPDATE events SET dispatch_after=now()+$3::interval
 		WHERE id IN (SELECT e.id FROM events e JOIN endpoints p ON p.id=e.endpoint_id AND p.tenant_id=e.tenant_id
-		WHERE e.tenant_id=$1::uuid AND e.status='pending' AND e.next_attempt_at<=now() AND e.dispatch_after<=now()
-		AND p.enabled ORDER BY e.dispatch_after,e.id LIMIT $2 FOR UPDATE OF e SKIP LOCKED)
-		RETURNING tenant_id::text,id::text`, tenant.String(), limit, fmt.Sprintf("%f seconds", interval.Seconds()))
+		JOIN tenants t ON t.id=e.tenant_id
+		WHERE ($1::uuid IS NULL OR e.tenant_id=$1::uuid) AND e.status='pending' AND e.next_attempt_at<=now() AND e.dispatch_after<=now()
+		AND p.enabled AND t.enabled ORDER BY e.dispatch_after,e.id LIMIT $2 FOR UPDATE OF e SKIP LOCKED)
+		RETURNING tenant_id::text,id::text`, tenant, limit, fmt.Sprintf("%f seconds", interval.Seconds()))
 	if err != nil {
 		return nil, err
 	}
@@ -220,6 +252,15 @@ func (s *Store) Due(ctx context.Context, tenant uuid.UUID, limit int, interval t
 // next attempt; it is consulted at most once per recovered row inside the same
 // transaction, so concurrent sweepers cannot redraw it (ADR 0005).
 func (s *Store) RecoverExpired(ctx context.Context, tenant uuid.UUID, next func(failedAttempt int) time.Time) (int64, error) {
+	return s.recoverExpired(ctx, tenant.String(), next)
+}
+
+// RecoverExpiredAll retains each row's actual owner, including disabled tenants.
+func (s *Store) RecoverExpiredAll(ctx context.Context, next func(int) time.Time) (int64, error) {
+	return s.recoverExpired(ctx, nil, next)
+}
+
+func (s *Store) recoverExpired(ctx context.Context, tenant any, next func(failedAttempt int) time.Time) (int64, error) {
 	if next == nil {
 		return 0, errors.New("store: recovery schedule is required")
 	}
@@ -228,19 +269,20 @@ func (s *Store) RecoverExpired(ctx context.Context, tenant uuid.UUID, next func(
 		return 0, err
 	}
 	defer func() { _ = tx.Rollback(context.Background()) }()
-	rows, err := tx.Query(ctx, `SELECT e.id::text,e.attempt_count,e.cycle_attempt_count,e.cycle_max_attempts FROM events e
-		WHERE e.tenant_id=$1::uuid AND e.status='in_flight' AND e.lease_expires_at<=now() ORDER BY e.lease_expires_at LIMIT 256 FOR UPDATE OF e SKIP LOCKED`, tenant.String())
+	rows, err := tx.Query(ctx, `SELECT e.id::text,e.tenant_id::text,e.attempt_count,e.cycle_attempt_count,e.cycle_max_attempts FROM events e
+		WHERE ($1::uuid IS NULL OR e.tenant_id=$1::uuid) AND e.status='in_flight' AND e.lease_expires_at<=now() ORDER BY e.lease_expires_at LIMIT 256 FOR UPDATE OF e SKIP LOCKED`, tenant)
 	if err != nil {
 		return 0, err
 	}
 	type expired struct {
 		id                         string
+		tenant                     string
 		attempt, cycleAttempt, max int
 	}
 	var expiredRows []expired
 	for rows.Next() {
 		var x expired
-		if err := rows.Scan(&x.id, &x.attempt, &x.cycleAttempt, &x.max); err != nil {
+		if err := rows.Scan(&x.id, &x.tenant, &x.attempt, &x.cycleAttempt, &x.max); err != nil {
 			rows.Close()
 			return 0, err
 		}
@@ -270,7 +312,7 @@ func (s *Store) RecoverExpired(ctx context.Context, tenant uuid.UUID, next func(
 			next_attempt_at=CASE WHEN $3='pending' THEN $4::timestamptz ELSE now() END,
 			dispatch_after=now(),last_error='worker lease expired',
 			cycle_finished_at=CASE WHEN $3='dead_lettered' THEN now() ELSE NULL END
-			WHERE tenant_id=$1::uuid AND id=$2::uuid`, tenant.String(), x.id, status, nextAttempt)
+			WHERE tenant_id=$1::uuid AND id=$2::uuid`, x.tenant, x.id, status, nextAttempt)
 		if err != nil {
 			return 0, err
 		}

@@ -23,8 +23,7 @@ import (
 // ErrNotFound is returned when a row does not exist.
 var ErrNotFound = errors.New("store: not found")
 
-// DefaultTenantID is the implicit single tenant used until M5 introduces real
-// tenant management.
+// DefaultTenantID is the implicit tenant retained by the bootstrap credential.
 const DefaultTenantID = "00000000-0000-0000-0000-000000000001"
 
 // Store is a thin wrapper around a pgx pool.

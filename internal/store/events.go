@@ -69,17 +69,20 @@ func scanEvent(row rowScanner, extra ...any) (Event, error) {
 // InsertEvent persists an event as pending. The caller supplies the endpoint,
 // which must already exist and belong to the tenant.
 func (s *Store) InsertEvent(ctx context.Context, tenantID, endpointID uuid.UUID, eventType string, payload []byte, idempotencyKey string) (Event, error) {
-	const q = `
-		INSERT INTO events (tenant_id, endpoint_id, event_type, payload, idempotency_key, status, next_attempt_at, cycle_max_attempts)
-		SELECT $1::uuid, $2::uuid, $3, $4::jsonb, NULLIF($5, ''), 'pending', now(), p.max_attempts
-		FROM endpoints p WHERE p.tenant_id=$1::uuid AND p.id=$2::uuid
-		RETURNING ` + eventColumns
-
-	row := s.pool.QueryRow(ctx, q,
-		tenantID.String(), endpointID.String(), eventType, string(payload), idempotencyKey)
-	e, err := scanEvent(row)
+	// Trusted internal insertion keeps its M1/M4 semantics (including retaining
+	// pending events for disabled endpoints). HTTP admission uses AcceptEvent.
+	tx, err := s.beginAdmission(ctx)
 	if err != nil {
-		return Event{}, fmt.Errorf("insert event: %w", err)
+		return Event{}, err
+	}
+	defer func() { _ = tx.Rollback(context.Background()) }()
+	e, err := scanEvent(tx.QueryRow(ctx, `INSERT INTO events(tenant_id,endpoint_id,event_type,payload,idempotency_key,status,next_attempt_at,cycle_max_attempts)
+		SELECT $1::uuid,$2::uuid,$3,$4::jsonb,NULLIF($5,''),'pending',now(),p.max_attempts FROM endpoints p WHERE p.tenant_id=$1::uuid AND p.id=$2::uuid RETURNING `+eventColumns, tenantID.String(), endpointID.String(), eventType, string(payload), idempotencyKey))
+	if err != nil {
+		return Event{}, err
+	}
+	if err = tx.Commit(ctx); err != nil {
+		return Event{}, err
 	}
 	return e, nil
 }
