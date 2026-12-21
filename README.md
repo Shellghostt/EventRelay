@@ -18,9 +18,16 @@ detector. All seven GitHub CI jobs passed, including the full dashboard and phys
 [main CI jobs](https://github.com/Shellghostt/EventRelay/actions/runs/44769183172) passed. See the
 [validation record](docs/testing/m4-inspection-replay-dashboard.md#2026-11-20-readiness-recheck).
 
-M5 implementation is starting on `feat/m5-implementation` under
-[the requirements](docs/phases/M5.md) and accepted
-[ADR 0007](docs/adr/0007-m5-tenancy-keys-limits-and-rotation.md). M5 acceptance is not yet claimed.
+M5 is implemented with passing local functional gates on `feat/m5-implementation`: tenant API keys, bearer/browser
+isolation, durable idempotency receipts, per-tenant admission/delivery limits and signing-secret rotation.
+[Validation](docs/testing/m5-tenancy-admission-rotation.md) maps the
+[requirements](docs/phases/M5.md) to local results under accepted
+[ADR 0007](docs/adr/0007-m5-tenancy-keys-limits-and-rotation.md). The December throughput recheck is below budget;
+publication and final M5 CI remain pending.
+The December security recheck uses Go 1.26.12 under
+[ADR 0008](docs/adr/0008-m5-go-security-patch.md).
+Read the [tenant/key and coordinated upgrade guide](docs/guides/tenants-keys-admission-and-rotation.md)
+before applying migration 0005; stop/drain M4 API and workers before cutover.
 
 ## Why this exists
 
@@ -33,7 +40,7 @@ can read end to end does not really exist as a mature open-source project. Event
 
 | Capability | Milestone | Status |
 |---|---|---|
-| Multi-tenant webhook endpoints | M5 | Not started |
+| Multi-tenant webhook endpoints | M5 | **Implemented; verified locally, CI pending** |
 | Event ingestion and persistence | M1 | **Done** |
 | HMAC signature verification | M1 | **Done** |
 | Asynchronous delivery workers | M2 | **Done (merged)** |
@@ -42,11 +49,11 @@ can read end to end does not really exist as a mature open-source project. Event
 | Request inspection and delivery history | M4 | **Implemented; verified locally** |
 | Manual event replay | M4 | **Implemented; verified locally** |
 | Endpoint recovery and dashboard | M4 | **Implemented; verified locally** |
-| API key management | M5 | Not started |
+| API key management | M5 | **Implemented; verified locally, CI pending** |
 | OpenAPI documentation | M1 | **Done** (implemented paths only) |
-| Per-tenant rate limits | M5 | Not started |
+| Per-tenant rate limits | M5 | **Implemented; verified locally, CI pending** |
 | Horizontal worker scaling | M2 | **Done (merged)** |
-| Idempotency keys | M5 | Not started (header accepted, ignored) |
+| Idempotency keys | M5 | **Implemented; 24-hour receipts, verified locally** |
 | Event ordering options | M6 | Not started |
 | Distributed tracing | M6 | Not started |
 | Backpressure handling | M6 | Not started |
@@ -153,7 +160,7 @@ Statistics show successful HTTP-response attempts divided by all HTTP-response a
 24-hour UTC window. No-response attempts have separate counts. Empty denominators and exceeded query
 bounds are explicitly unavailable. Response bodies and headers were never archived and remain unavailable.
 
-![Implemented M4 dashboard with synthetic local fixtures](docs/images/dashboard-m4.png)
+![Implemented tenant dashboard with synthetic local fixtures](docs/images/dashboard-m5.png)
 
 This screenshot was captured from the implemented local dashboard using synthetic fixtures. Read the
 [dashboard/API and M3 upgrade guide](docs/guides/inspection-and-replay.md) and
@@ -175,7 +182,7 @@ This screenshot was captured from the implemented local dashboard using syntheti
 | `internal/store` | PostgreSQL access, queries, migrations runner |
 | `internal/retry` | Retry schedule, jitter, Retry-After parsing and terminal decisions (ADR 0005) |
 | `internal/dashboard` | Embedded, reproducibly built dashboard assets |
-| `internal/auth` | API keys and tenant resolution (empty until M5) |
+| `internal/auth` | API keys, bounded Argon2id and tenant principals |
 | `pkg/hmacsign` | Public signing and verification helpers, safe to import |
 | `api/openapi.yaml` | OpenAPI 3.1 contract; only implemented paths appear |
 | `api/dashboard.openapi.yaml` | Browser session and dashboard API contract |
@@ -209,7 +216,7 @@ M4 is merged through [PR #4](https://github.com/Shellghostt/EventRelay/pull/4), 
 | M2 | Redis Streams transport, worker pool, horizontal scaling | **Done (merged)** |
 | M3 | Retry scheduler and dead-letter queue | **Done (merged)** |
 | M4 | Dashboard, request inspection and manual replay | **Done (merged); local and all seven CI jobs pass** |
-| M5 | Multi-tenancy, API keys, rate limits, idempotency | In progress; requirements/ADR accepted, acceptance not run |
+| M5 | Multi-tenancy, API keys, rate limits, idempotency | Implemented; functional gates pass, throughput recheck and final CI open |
 | M6 | Ordering options, tracing, backpressure, load test report, docs | Not started |
 
 This roadmap mirrors [docs/PLAN.md](docs/PLAN.md) section 12. If the two disagree, the plan is correct and

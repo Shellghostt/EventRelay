@@ -4,10 +4,12 @@
 replay and an embedded dashboard on the published `feat/m4-implementation` branch. All seven CI jobs
 pass, including frontend audit/browser checks and physical Redis restart recovery; see the
 [validation record](testing/m4-inspection-replay-dashboard.md).
-Tenancy and API keys remain M5. See [ADR 0004](adr/0004-m2-delivery.md), [ADR 0005](adr/0005-m3-retry-policy.md)
+See [ADR 0004](adr/0004-m2-delivery.md), [ADR 0005](adr/0005-m3-retry-policy.md)
 and accepted [ADR 0006](adr/0006-m4-replay-and-inspection.md).
-M5 implementation is starting under [requirements](phases/M5.md) and accepted
-[ADR 0007](adr/0007-m5-tenancy-keys-limits-and-rotation.md). Its runtime/acceptance is not claimed yet.
+M5 implements tenant keys, scoped bearer/browser principals, atomic admission receipts, tenant limits
+and two-generation signing-secret rotation under [requirements](phases/M5.md) and accepted
+[ADR 0007](adr/0007-m5-tenancy-keys-limits-and-rotation.md). See the
+[local validation](testing/m5-tenancy-admission-rotation.md); publication/final M5 CI remain pending.
 
 ## Context
 
@@ -24,7 +26,8 @@ can read end to end does not really exist as a mature open-source project. Event
 flowchart LR
     EXT[External application] -->|POST event| API[Ingest API]
     API --> SIG[Signature verification]
-    SIG --> STORE[(PostgreSQL event store)]
+    SIG --> ADMIT[Receipt and tenant quota admission]
+    ADMIT --> STORE[(PostgreSQL event store)]
     API --> Q[Redis Stream]
     Q --> W[Worker pool]
     STORE --> W
