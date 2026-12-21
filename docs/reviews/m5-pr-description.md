@@ -27,7 +27,10 @@ exactly 10,000 attempts in 58.84 seconds; native Windows race, seeded upgrade, p
 and eight Chromium cases passed. The December recheck and patched-toolchain results are recorded
 separately. The four-process Compose load scenario was not rerun for M5.
 
-The December throughput recheck is below the unchanged budget and must be resolved before readiness.
+The December throughput blocker is fixed: two consecutive native runs deliver exactly 10,000 events
+with exactly 10,000 attempts in 58.846/58.854 seconds under the unchanged budget. Transaction startup,
+ordered locks and commit acknowledgement are pipelined, and healthy reads skip redundant Redis group
+creation. New real-service tests protect event-before-tenant locking and deferred COMMIT failures.
 Final published Windows/Ubuntu/macOS, integration, frontend, lint and security CI is required before
 merge readiness. This file is a local PR draft; no M5 PR has been published.
 
@@ -39,5 +42,5 @@ merge readiness. This file is a local PR draft; no M5 PR has been published.
 - [x] Decisions recorded in accepted ADR 0007 and superseding toolchain ADR 0008
 - [x] Historical evidence distinguished from current checks and pending publication
 - [x] Fixtures use synthetic credentials and generated local data
-- [ ] Current bounded delivery/load gate passes
+- [x] Current bounded delivery/load gate passes
 - [ ] Final published M5 CI passes before merge readiness

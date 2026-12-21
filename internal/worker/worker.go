@@ -84,17 +84,24 @@ func wait(ctx context.Context, d time.Duration) bool {
 func (w *Worker) consume(ctx context.Context, id string) {
 	log := w.logger()
 	policy, randFloat64 := w.retryConfig()
+	ensureGroup := true
 	for ctx.Err() == nil {
-		if err := w.Stream.Ensure(ctx); err != nil {
-			if !wait(ctx, time.Second) {
-				return
+		if ensureGroup {
+			if err := w.Stream.Ensure(ctx); err != nil {
+				if !wait(ctx, time.Second) {
+					return
+				}
+				continue
 			}
-			continue
+			ensureGroup = false
 		}
 		// A shared consumer avoids leaking a Redis consumer record for each crashed
 		// process. PostgreSQL provides exclusivity, not the Redis consumer identity.
 		messages, err := w.Stream.Read(ctx, "workers")
 		if err != nil {
+			// Recreate a group lost to a stream deletion/restart, but avoid a
+			// redundant XGROUP CREATE round trip before every healthy delivery.
+			ensureGroup = true
 			if !wait(ctx, time.Second) {
 				return
 			}

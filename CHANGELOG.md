@@ -20,7 +20,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   ownership/runtime fences (ER-030). Stop/drain M4 API/workers before migrating.
 - [M5 validation](docs/testing/m5-tenancy-admission-rotation.md),
   [usage/upgrade guide](docs/guides/tenants-keys-admission-and-rotation.md), API contracts, dependency
-  license inventory and browser tenant checks. Functional gates pass; the December throughput recheck fails its budget. Publication and final M5 CI are pending.
+  license inventory and browser tenant checks. The unchanged native 10,000-delivery/60-second load
+  gate passes after transaction pipelining. Publication and final M5 CI are pending.
 
 - M4 inspection, endpoint recovery, replay and an embedded React dashboard (ER-021–ER-025/ER-021A,
   accepted [ADR 0006](docs/adr/0006-m4-replay-and-inspection.md)). Secret-free detail, bounded attempt/cycle

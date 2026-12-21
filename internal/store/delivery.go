@@ -8,6 +8,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/shellghostt/eventrelay/internal/retry"
 )
 
@@ -26,35 +27,73 @@ func (s *Store) beginDelivery(ctx context.Context) (pgx.Tx, error) {
 	return s.pool.BeginTx(ctx, pgx.TxOptions{BeginQuery: `BEGIN; SELECT set_config('eventrelay.worker_schema_version','5',true)`})
 }
 
+// beginPipelinedDelivery queues transaction startup with the initial reads.
+// The caller owns the connection until COMMIT is acknowledged or rollback runs.
+func (s *Store) beginPipelinedDelivery(ctx context.Context) (*pgxpool.Conn, *pgx.Batch, error) {
+	conn, err := s.pool.Acquire(ctx)
+	if err != nil {
+		return nil, nil, err
+	}
+	batch := &pgx.Batch{}
+	batch.Queue("BEGIN")
+	batch.Queue(`SELECT set_config('eventrelay.worker_schema_version','5',true)`)
+	return conn, batch, nil
+}
+
+// startDeliveryBatch consumes the startup acknowledgements before reading locks.
+func startDeliveryBatch(batch pgx.BatchResults) error {
+	if _, err := batch.Exec(); err != nil {
+		return err
+	}
+	_, err := batch.Exec()
+	return err
+}
+
+func releasePipelinedDelivery(conn *pgxpool.Conn) {
+	if conn.Conn().PgConn().TxStatus() != 'I' {
+		_, _ = conn.Exec(context.Background(), "ROLLBACK")
+	}
+	conn.Release()
+}
+
 // Claim atomically leases one due event and records the start before any HTTP I/O.
 func (s *Store) Claim(ctx context.Context, tenant, id uuid.UUID, worker string, duration time.Duration) (Lease, error) {
-	tx, err := s.beginDelivery(ctx)
+	tx, locks, err := s.beginPipelinedDelivery(ctx)
 	if err != nil {
 		return Lease{}, err
 	}
-	defer func() { _ = tx.Rollback(context.Background()) }()
+	defer releasePipelinedDelivery(tx)
 	token := worker + ":" + uuid.NewString()
-	// Lock the event before the endpoint in every delivery/replay transaction.
-	e, err := scanEvent(tx.QueryRow(ctx, `SELECT `+eventColumns+` FROM events
-		WHERE tenant_id=$1::uuid AND id=$2::uuid AND status='pending' AND next_attempt_at<=now()
-		AND cycle_attempt_count<cycle_max_attempts AND attempt_count<2147483647
-		FOR UPDATE SKIP LOCKED`, tenant.String(), id.String()))
-	if errors.Is(err, pgx.ErrNoRows) {
-		return Lease{}, ErrNotFound
-	}
-	if err != nil {
-		return Lease{}, err
-	}
-	// Serialize competing claims for this tenant. Ingest foreign-key locks remain
-	// compatible with NO KEY UPDATE, so the cap does not serialize all ingestion.
+	// Materialize the locked event before the correlated tenant locking query.
+	// This preserves event -> tenant order in one round trip and prevents stale
+	// dispatches from taking the shared tenant lock when no event is claimable.
 	var enabled bool
 	var concurrency int
-	err = tx.QueryRow(ctx, `SELECT enabled,delivery_concurrency FROM tenants WHERE id=$1::uuid FOR NO KEY UPDATE`, tenant.String()).Scan(&enabled, &concurrency)
+	locks.Queue(`WITH claim_event AS MATERIALIZED (
+		SELECT `+eventColumns+` FROM events
+		WHERE tenant_id=$1::uuid AND id=$2::uuid AND status='pending' AND next_attempt_at<=now()
+		AND cycle_attempt_count<cycle_max_attempts AND attempt_count<2147483647
+		FOR UPDATE SKIP LOCKED
+	)
+	SELECT e.*,t.enabled,t.delivery_concurrency FROM claim_event e
+	CROSS JOIN LATERAL (
+		SELECT enabled,delivery_concurrency FROM tenants WHERE id=e.tenant_id::uuid FOR NO KEY UPDATE
+	) t`, tenant.String(), id.String())
+	locked := tx.SendBatch(ctx, locks)
+	defer func() { _ = locked.Close() }()
+	if err = startDeliveryBatch(locked); err != nil {
+		return Lease{}, err
+	}
+	e, err := scanEvent(locked.QueryRow(), &enabled, &concurrency)
+	closeErr := locked.Close()
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Lease{}, ErrNotFound
 	}
 	if err != nil {
 		return Lease{}, err
+	}
+	if closeErr != nil {
+		return Lease{}, closeErr
 	}
 	if !enabled {
 		return Lease{}, ErrNotFound
@@ -69,7 +108,8 @@ func (s *Store) Claim(ctx context.Context, tenant, id uuid.UUID, worker string, 
 	ep.ID = e.EndpointID
 	ep.TenantID = tenant
 	ep.Enabled = true
-	e, err = scanEvent(tx.QueryRow(ctx, `WITH claim_endpoint AS MATERIALIZED (
+	writes := &pgx.Batch{}
+	writes.Queue(`WITH claim_endpoint AS MATERIALIZED (
 		SELECT url,delivery_secret,max_attempts,revision,delivery_secret_previous,secrets_previous_expires_at
 		FROM endpoints WHERE tenant_id=$1::uuid AND id=$5::uuid AND enabled FOR SHARE
 	), claimed AS (
@@ -88,16 +128,28 @@ func (s *Store) Claim(ctx context.Context, tenant, id uuid.UUID, worker string, 
 	SELECT c.*,p.url,p.delivery_secret,p.max_attempts,p.revision,
 	CASE WHEN p.secrets_previous_expires_at>clock_timestamp() THEN p.delivery_secret_previous END,p.secrets_previous_expires_at
 	FROM claimed c CROSS JOIN claim_endpoint p WHERE EXISTS(SELECT 1 FROM started)`,
-		tenant.String(), id.String(), token, fmt.Sprintf("%f seconds", duration.Seconds()), ep.ID.String(), concurrency),
-		&ep.URL, &ep.DeliverySecret, &ep.MaxAttempts, &ep.Revision, &ep.DeliverySecretPrevious, &ep.PreviousExpiresAt)
+		tenant.String(), id.String(), token, fmt.Sprintf("%f seconds", duration.Seconds()), ep.ID.String(), concurrency)
+	// Commit in the same network exchange as the claim writes. The tenant lock
+	// is released by PostgreSQL without waiting for a separate client round trip.
+	writes.Queue("COMMIT")
+	completed := tx.SendBatch(ctx, writes)
+	e, err = scanEvent(completed.QueryRow(), &ep.URL, &ep.DeliverySecret, &ep.MaxAttempts, &ep.Revision, &ep.DeliverySecretPrevious, &ep.PreviousExpiresAt)
+	tag, commitErr := completed.Exec()
+	closeErr = completed.Close()
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Lease{}, ErrNotFound
 	}
 	if err != nil {
 		return Lease{}, err
 	}
-	if err = tx.Commit(ctx); err != nil {
-		return Lease{}, err
+	if commitErr != nil {
+		return Lease{}, commitErr
+	}
+	if closeErr != nil {
+		return Lease{}, closeErr
+	}
+	if tag.String() != "COMMIT" {
+		return Lease{}, pgx.ErrTxCommitRollback
 	}
 	return Lease{Event: e, Endpoint: ep, Token: token}, nil
 }
@@ -122,15 +174,24 @@ type AttemptResult struct {
 // redraw jitter. Successful attempts do not call decide and may pass nil.
 // The callback must be a bounded calculation without I/O while the row is locked.
 func (s *Store) Finish(ctx context.Context, lease Lease, result AttemptResult, decide func() (retry.Decision, error)) error {
-	tx, err := s.beginDelivery(ctx)
+	tx, locks, err := s.beginPipelinedDelivery(ctx)
 	if err != nil {
 		return err
 	}
-	defer func() { _ = tx.Rollback(context.Background()) }()
+	defer releasePipelinedDelivery(tx)
 	e := lease.Event
 	var found string
-	err = tx.QueryRow(ctx, `SELECT id::text FROM events WHERE tenant_id=$1::uuid AND id=$2::uuid
-		AND status='in_flight' AND leased_by=$3 AND attempt_count=$4 FOR UPDATE`, e.TenantID.String(), e.ID.String(), lease.Token, e.AttemptCount).Scan(&found)
+	locks.Queue(`SELECT id::text FROM events WHERE tenant_id=$1::uuid AND id=$2::uuid
+		AND status='in_flight' AND leased_by=$3 AND attempt_count=$4 FOR UPDATE`, e.TenantID.String(), e.ID.String(), lease.Token, e.AttemptCount)
+	// This is a separate statement after the locking statement, even when both
+	// are sent together. Its wall-clock check cannot run before that lock wait.
+	locks.Queue(`SELECT lease_expires_at>clock_timestamp() FROM events WHERE tenant_id=$1::uuid AND id=$2::uuid`, e.TenantID.String(), e.ID.String())
+	locked := tx.SendBatch(ctx, locks)
+	defer func() { _ = locked.Close() }()
+	if err = startDeliveryBatch(locked); err != nil {
+		return err
+	}
+	err = locked.QueryRow().Scan(&found)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return ErrLeaseLost
 	}
@@ -141,7 +202,10 @@ func (s *Store) Finish(ctx context.Context, lease Lease, result AttemptResult, d
 	// transaction's start time, and even a SELECT target may be evaluated before
 	// its FOR UPDATE lock wait. A blocked completion must not accept an old lease.
 	var live bool
-	if err = tx.QueryRow(ctx, `SELECT lease_expires_at>clock_timestamp() FROM events WHERE tenant_id=$1::uuid AND id=$2::uuid`, e.TenantID.String(), e.ID.String()).Scan(&live); err != nil {
+	if err = locked.QueryRow().Scan(&live); err != nil {
+		return err
+	}
+	if err = locked.Close(); err != nil {
 		return err
 	}
 	if !live {
@@ -177,32 +241,35 @@ func (s *Store) Finish(ctx context.Context, lease Lease, result AttemptResult, d
 	} else if decision.Terminal {
 		status = StatusDeadLettered
 	}
-	_, err = tx.Exec(ctx, `UPDATE delivery_attempts SET finished_at=now(),outcome=$3,response_status=NULLIF($4,0),error=NULLIF($5,''),duration_ms=$6 WHERE event_id=$1::uuid AND attempt_no=$2`, e.ID.String(), e.AttemptCount, result.Outcome, result.Status, errorText, result.Duration.Milliseconds())
-	if err != nil {
-		return err
-	}
-	_, err = tx.Exec(ctx, `UPDATE events SET status=$3,leased_by=NULL,lease_expires_at=NULL,last_error=NULLIF($4,''),
+	// All completion writes retain their order in this transaction. Read every
+	// result, including COMMIT, before reporting success; a failed write aborts it.
+	writes := &pgx.Batch{}
+	writes.Queue(`UPDATE delivery_attempts SET finished_at=now(),outcome=$3,response_status=NULLIF($4,0),error=NULLIF($5,''),duration_ms=$6 WHERE event_id=$1::uuid AND attempt_no=$2`, e.ID.String(), e.AttemptCount, result.Outcome, result.Status, errorText, result.Duration.Milliseconds())
+	writes.Queue(`UPDATE events SET status=$3,leased_by=NULL,lease_expires_at=NULL,last_error=NULLIF($4,''),
 		next_attempt_at=CASE WHEN $3='pending' THEN $5::timestamptz ELSE now() END,
 		dispatch_after=now(),delivered_at=CASE WHEN $3='delivered' THEN now() ELSE NULL END,
 		cycle_finished_at=CASE WHEN $3 IN ('delivered','dead_lettered') THEN now() ELSE NULL END
 		WHERE tenant_id=$1::uuid AND id=$2::uuid`, e.TenantID.String(), e.ID.String(), status, errorText, decision.NextAttempt)
-	if err != nil {
-		return err
-	}
 	if status == StatusDeadLettered {
-		_, err = tx.Exec(ctx, `INSERT INTO dead_letters(event_id,reason,last_error) VALUES($1::uuid,$2,NULLIF($3,'')) ON CONFLICT(event_id) DO UPDATE SET reason=excluded.reason,last_error=excluded.last_error,moved_at=now()`, e.ID.String(), decision.Reason, errorText)
-		if err != nil {
-			return err
-		}
+		writes.Queue(`INSERT INTO dead_letters(event_id,reason,last_error) VALUES($1::uuid,$2,NULLIF($3,'')) ON CONFLICT(event_id) DO UPDATE SET reason=excluded.reason,last_error=excluded.last_error,moved_at=now()`, e.ID.String(), decision.Reason, errorText)
 	}
 	if result.Status == 410 {
-		_, err = tx.Exec(ctx, `UPDATE endpoints SET enabled=false,updated_at=now()
+		writes.Queue(`UPDATE endpoints SET enabled=false,updated_at=now()
 			WHERE tenant_id=$1::uuid AND id=$2::uuid AND revision=$3`, e.TenantID.String(), e.EndpointID.String(), lease.Endpoint.Revision)
-		if err != nil {
-			return err
+	}
+	writes.Queue("COMMIT")
+	completed := tx.SendBatch(ctx, writes)
+	defer func() { _ = completed.Close() }()
+	for i := 0; i < writes.Len(); i++ {
+		tag, writeErr := completed.Exec()
+		if writeErr != nil {
+			return writeErr
+		}
+		if i == writes.Len()-1 && tag.String() != "COMMIT" {
+			return pgx.ErrTxCommitRollback
 		}
 	}
-	return tx.Commit(ctx)
+	return completed.Close()
 }
 
 type Dispatch struct {

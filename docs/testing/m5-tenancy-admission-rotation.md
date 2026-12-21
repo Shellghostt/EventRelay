@@ -2,7 +2,7 @@
 
 Branch: `feat/m5-implementation`, based on accepted ADR commit `5d68631` and merged M4 `3d6bd75`.
 Original measurements: 2026-11-23. Handoff resumed: 2026-12-21.
-Status: **implemented; functional gates pass, current throughput gate fails; publication/final CI pending**.
+Status: **implemented and verified locally, including repeated native throughput passes; publication/final CI pending**.
 No M5 merge or release readiness is claimed. Original logs remain in the ignored local `.tmp/` directory.
 
 Contracts: [requirements](../phases/M5.md), [ADR 0007](../adr/0007-m5-tenancy-keys-limits-and-rotation.md),
@@ -72,7 +72,7 @@ Rows follow the phase checklist. Test names below refer to committed source rath
 | 8. Rotation, expiry, original vectors and stale 410 | `TestM5SecretRotationTwoDirectionsExpiryAndOld410`, `TestM5ClaimChecksPreviousSecretExpiryAfterEndpointLock`, `TestRotationPreservesSingleHeaderAndAuthenticatesBothGenerations` | Passed |
 | 9. Secret-free output and bounded resource work | `TestM5SecretBearingDatabaseFailureDoesNotEnterResponsesOrLogs`, key capacity/PHC/cancellation tests, `TestM5ExpiredSigningMaterialCleanupIsBoundedAndPreservesRevisions`, browser storage/revocation checks | Passed |
 | 10. Seeded upgrade, ownership and old-runtime fences | `TestM5UpgradePreservesHistoryAndRejectsOldAdmissionAndOwnership` | Passed |
-| 11. Canonical Go/service/load/audit gates | Gate table and measurements below | Original pass; December throughput recheck fails |
+| 11. Canonical Go/service/load/audit gates | Gate tables and final throughput fix below | Passed locally; initial failures retained as history |
 | 12. Locked frontend/assets/browser/API contract | Frontend and browser gates; three OpenAPI documents | Passed locally |
 | 13. Evidence, resource measurements, docs and explicit skips | This record, phase checklist, README/PLAN/CHANGELOG and usage/upgrade guide | Recorded |
 | 14. Published final Windows/Ubuntu/macOS/integration/frontend/lint/security CI | Not published under local implementation authorization | **Pending** |
@@ -155,7 +155,7 @@ during outage, returns 200 for the duplicate, and records degraded delta two. Ou
 container ID; a first invocation using the container name failed fixture validation before stopping
 anything. The reproduction command above now resolves the name to its full ID.
 
-### Current native throughput limitation
+### Initial native throughput limitation at `9792ec8`
 
 The fresh Go 1.26.12 native load run **fails** the unchanged budget: **7,228 deliveries**, 7,232
 started attempts in **69.7969124 s**, ingest p50/p99 **11.262/50.1139 ms**. Post-GC heap samples are
@@ -174,7 +174,7 @@ the same task-owned services with Go 1.26.11, without profiling. Its original un
 **fails**, delivering only **3,269/10,000** before its deadline (71.14 s test duration). That worktree
 was removed cleanly after the check. This establishes that the current host cannot reproduce the
 previously accepted baseline either; it does not establish that M5 throughput is acceptable. The
-native performance gate remains open. No timeout, delivery count, worker count, fsync setting or
+native performance gate remained open at that handoff. No timeout, delivery count, worker count, fsync setting or
 durability assertion was relaxed.
 
 The unchanged M5 test also ran with Go 1.26.12 in `golang:1.26.12-alpine`, `CGO_ENABLED=0`,
@@ -184,11 +184,96 @@ workspace mounted read-only. It **fails** too: **8,872 deliveries**, 8,874 start
 `2548936, 2593024, 2389696, 2571064, 2595872`. The container removed itself on exit; no deployment
 or volume was removed. This comparison is additional failed evidence, not a substitute acceptance.
 
-The December work therefore ends with functional/race/security/build/browser/upgrade/restart checks
-passing and the current throughput requirement **unmet**. Resolve performance on a host that can
-reproduce the M4 baseline, then rerun the unchanged load scenario before declaring local acceptance.
-The profiles and comparison logs remain local in `.tmp/`. No speculative production optimization
-or weaker acceptance assertion was introduced to obtain a passing result.
+The `9792ec8` handoff therefore had functional/race/security/build/browser/upgrade/restart checks
+passing and throughput **unmet**. The profiles and comparison logs remain local in `.tmp/`.
+The subsequent measured fix below resolves the blocker on the same native host.
+
+## 2026-12-21 delivery throughput fix
+
+The workload, four workers, four producers, `GOMAXPROCS(4)`, 10,000-delivery/60-second assertion,
+exact attempt count and 32 MiB heap-growth bound are unchanged. `tests/load/load_test.go` has no
+diff from `9792ec8`. PostgreSQL `fsync` and `synchronous_commit` remain on.
+
+The main cost was network waiting while holding the shared tenant claim lock. An early batching
+attempt also queued that lock for stale dispatches, creating extra contention; the final query
+preserves early rejection while combining the lock queries. The fix makes the following changes:
+
+- A materialized event-lock query feeds a correlated tenant-lock query in one network exchange.
+  Nonclaimable/stale messages acquire no tenant lock. The quota/endpoint/attempt statement still
+  starts after acquiring the tenant lock, preserving its fresh READ COMMITTED snapshot and capacity cap.
+- Completion row locking and the lease-expiry check use separate, ordered statements in one batch.
+  The wall-clock check executes after the row lock wait; retry callbacks still run only after fencing.
+- Transaction startup, the local M5 runtime marker and initial locking statements also travel together.
+  Claim and completion each use two database network exchanges on their steady successful path. The quota
+  check still executes in the second exchange, after the first has acquired the tenant lock.
+- Final claim/completion writes and `COMMIT` travel in one exchange. The store holds its connection
+  until it has consumed the commit result and checks the commit command tag. SQL errors roll back;
+  deferred constraint failures at commit are propagated. No HTTP begins before a successful claim commit.
+- Workers create the Redis consumer group at startup and again after read errors, rather than issuing
+  `XGROUP CREATE` before every healthy delivery. PostgreSQL republication and Redis-loss recovery remain.
+
+The intermediate batching-only run reached 8,970 deliveries; eliminating stale tenant locks reached
+9,598. Both failed the original budget and were retained as failed evidence. Sending COMMIT with the
+final writes then passed natively: **10,000 delivered, exactly 10,000 attempts, 58.846147 s**
+(**10,196.08/min**), ingest p50/p99 **8.7927/47.4432 ms**. Post-GC heap samples:
+`2122608, 2575240, 2654568, 2477080, 2494304`.
+
+That first pass alone was insufficient: a normal-configuration confirmation run still failed at
+9,030 deliveries in 68.9612457 s. Transaction startup was then included with the initial reads to
+remove another network exchange from both claim and completion. The final verification below uses
+that complete implementation and the ordinary database configuration.
+
+Temporary `pg_stat_statements` and I/O timing diagnostics were enabled only on the task-owned
+PostgreSQL service. The materialized claim query's cumulative execution time (including lock waits)
+fell from 62,802.7 ms over 16,883 calls/9,607 returned rows in the preceding failed run to
+6,984.2 ms over 10,619 calls/10,000 returned rows in the passing run. These are workload observations,
+not a separate microbenchmark. The extension and all three diagnostic settings were removed/reset
+after capture, PostgreSQL was restarted, and normal durability settings were verified again.
+
+`TestM5ClaimLocksEventBeforeTenantAndStaleDispatchDoesNotWait` holds a tenant lock and proves a stale
+dispatch returns without waiting; a NOWAIT row-lock probe observes the event lock before the valid
+claim can acquire the tenant. `TestM5PipelinedDeliveryRejectsDeferredCommitFailures` injects deferred
+constraint failures at both claim and completion COMMIT. It verifies no failed claim is persisted,
+failed completion preserves the in-flight attempt/lease, and the same lease can subsequently finish.
+Existing competing-capacity, stale-completion, lock-wait expiry, rollback, retry and rotation tests pass.
+
+### Consecutive native confirmation with normal database settings
+
+```powershell
+$env:GOTOOLCHAIN='go1.26.12'
+$env:EVENTRELAY_TEST_DATABASE_URL='postgres://eventrelay:eventrelay@127.0.0.1:55442/eventrelay?sslmode=disable'
+$env:EVENTRELAY_TEST_REDIS_URL='redis://127.0.0.1:56384/0'
+$env:EVENTRELAY_LOAD='1'
+go test -count=2 -timeout 180s -run '^TestSustainedDelivery$' -v ./tests/load
+```
+
+The outer timeout accommodates two complete fixtures; each original 60-second delivery assertion
+still executes independently. Both cases pass; package duration including setup/cleanup is 125.977 s.
+
+| Native run | Delivered / attempts | Delivery elapsed | Rate/min | Ingest p50 / p99 | Post-GC heap bytes |
+|---|---|---|---|---|---|
+| 1 | 10,000 / 10,000 | 58.8455041 s | 10,196.19 | 7.9623 / 51.5754 ms | 2555872, 2633352, 2639024, 2500144, 2722520 |
+| 2 | 10,000 / 10,000 | 58.8539129 s | 10,194.73 | 7.1536 / 10.5495 ms | 2407680, 2452840, 2381728, 2453192, 2470904 |
+
+Both retain the original memory bound, with no extra attempts or quota bypass. Temporary database
+diagnostics are disabled/removed for these runs; normal `fsync=on` and `synchronous_commit=on` apply.
+
+Final checks on the complete implementation:
+
+| Gate | Result |
+|---|---|
+| `make VERSION=m5-throughput test`, real PostgreSQL/Redis | All packages pass; integration 60.493 s |
+| `make VERSION=m5-throughput race`, native x64 GCC | All packages pass; integration 66.501 s |
+| `make VERSION=m5-throughput lint build` | 0 lint issues; both native binaries build and report `m5-throughput` |
+| `govulncheck -test ./...` | No vulnerabilities found |
+| `make VERSION=m5-throughput docker`, both executable/version checks | Image builds; API and worker report `m5-throughput` |
+| Both physical Redis restart cases, under native race | Pass, 15.381 s total; M5 outage admissions 2, duplicate 200, degraded delta 2, recovered deliveries 2 |
+
+The final restart check measured 188.099 ms for outage admissions and 242.7898 ms for two recovered
+deliveries while the independent Docker build also ran. The offered-rate load confirmations above
+ran serially, without the build or other Go gates competing for resources. Frontend/API contracts and
+embedded assets are unchanged by this delivery-only fix; their prior validation remains recorded above.
+The branch remains local under the user's explicit instruction. No publication or CI run is claimed.
 
 ## Publication handoff
 

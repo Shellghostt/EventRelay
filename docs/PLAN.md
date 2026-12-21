@@ -41,9 +41,9 @@ bounded replay cycles and the dashboard. The branch is published. The 2026-11-20
 physical Redis restart recovery pass locally and in GitHub CI. All seven jobs passed;
 [M4 PR #4](https://github.com/Shellghostt/EventRelay/pull/4) merged at `3d6bd756dae6ca49a3446f99b00e22e177b6b849`;
 all seven [main CI jobs](https://github.com/Shellghostt/EventRelay/actions/runs/44769183172) passed.
-M5 is implemented with passing local functional gates on `feat/m5-implementation`; [requirements](phases/M5.md) and accepted
+M5 is implemented and verified locally on `feat/m5-implementation`; [requirements](phases/M5.md) and accepted
 [ADR 0007](adr/0007-m5-tenancy-keys-limits-and-rotation.md) precede runtime changes.
-[Local validation](testing/m5-tenancy-admission-rotation.md) is recorded; the December throughput recheck fails its budget.
+[Local validation](testing/m5-tenancy-admission-rotation.md) includes consecutive passing native throughput runs after delivery transaction pipelining.
 Publication and final M5 CI remain pending.
 
 Read this block first. It is the fastest way to know what is true about this repository right now.
@@ -59,7 +59,7 @@ m4_validation: local_and_full_ci_including_physical_redis_restart
 m4_ci: passed_all_seven_jobs
 m4_main_commit: 3d6bd756dae6ca49a3446f99b00e22e177b6b849
 m5_branch: feat/m5-implementation
-m5_validation: functional_passed_load_recheck_failed_ci_pending
+m5_validation: local_passed_publication_and_final_ci_pending
 
 implemented:
   - Redis Streams dispatch with durable PostgreSQL republication
@@ -757,7 +757,7 @@ integration CI now runs the container restart case separately against its own se
 **Deliverable:** tenants, API keys (hashed, prefix lookup), per-tenant rate limits, idempotency keys, key
 rotation with two active secrets.
 
-Status: **Implemented; local functional gates pass, throughput recheck and final CI open.** Follow
+Status: **Implemented and locally verified; publication and final M5 CI pending.** Follow
 [M5 requirements](phases/M5.md) and [ADR 0007](adr/0007-m5-tenancy-keys-limits-and-rotation.md),
 which supersedes the single-tenant/static-management and ignored-idempotency M1 decisions.
 Its separate receipt table and PostgreSQL delivery cap supersede the older 9.5/9.7 sketches;
@@ -773,7 +773,7 @@ all M2/M3 retry/fencing and M4 inspection/cycle contracts remain required. See t
 - [x] Ingest above the limit returns `429` with `Retry-After`
 - [x] Redis down: ingestion still succeeds (fail-open) and the degraded metric increments
 - [x] Secrets are never returned after creation; only the prefix is listed
-- [ ] Current bounded delivery/load gate passes (December recheck failed)
+- [x] Current bounded delivery/load gate passes (two consecutive native runs; unchanged budget)
 - [ ] Published final M5 CI passes before merge readiness
 
 ### M6 — Production posture

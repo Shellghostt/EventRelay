@@ -18,12 +18,12 @@ detector. All seven GitHub CI jobs passed, including the full dashboard and phys
 [main CI jobs](https://github.com/Shellghostt/EventRelay/actions/runs/44769183172) passed. See the
 [validation record](docs/testing/m4-inspection-replay-dashboard.md#2026-11-20-readiness-recheck).
 
-M5 is implemented with passing local functional gates on `feat/m5-implementation`: tenant API keys, bearer/browser
+M5 is implemented and verified locally on `feat/m5-implementation`: tenant API keys, bearer/browser
 isolation, durable idempotency receipts, per-tenant admission/delivery limits and signing-secret rotation.
 [Validation](docs/testing/m5-tenancy-admission-rotation.md) maps the
 [requirements](docs/phases/M5.md) to local results under accepted
-[ADR 0007](docs/adr/0007-m5-tenancy-keys-limits-and-rotation.md). The December throughput recheck is below budget;
-publication and final M5 CI remain pending.
+[ADR 0007](docs/adr/0007-m5-tenancy-keys-limits-and-rotation.md). Native Windows throughput now passes
+the unchanged budget after delivery transaction pipelining; publication and final M5 CI remain pending.
 The December security recheck uses Go 1.26.12 under
 [ADR 0008](docs/adr/0008-m5-go-security-patch.md).
 Read the [tenant/key and coordinated upgrade guide](docs/guides/tenants-keys-admission-and-rotation.md)
@@ -216,7 +216,7 @@ M4 is merged through [PR #4](https://github.com/Shellghostt/EventRelay/pull/4), 
 | M2 | Redis Streams transport, worker pool, horizontal scaling | **Done (merged)** |
 | M3 | Retry scheduler and dead-letter queue | **Done (merged)** |
 | M4 | Dashboard, request inspection and manual replay | **Done (merged); local and all seven CI jobs pass** |
-| M5 | Multi-tenancy, API keys, rate limits, idempotency | Implemented; functional gates pass, throughput recheck and final CI open |
+| M5 | Multi-tenancy, API keys, rate limits, idempotency | Implemented; local gates pass, publication/final CI pending |
 | M6 | Ordering options, tracing, backpressure, load test report, docs | Not started |
 
 This roadmap mirrors [docs/PLAN.md](docs/PLAN.md) section 12. If the two disagree, the plan is correct and
