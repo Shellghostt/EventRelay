@@ -175,8 +175,10 @@ func (w *Worker) recoveryNext(failedAttempt int) time.Time {
 func (w *Worker) Sweep(ctx context.Context) error {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	tenant := uuid.MustParse(store.DefaultTenantID)
-	if _, err := w.Store.RecoverExpired(ctx, tenant, w.recoveryNext); err != nil {
+	if err := w.Store.CleanupExpiredAdmission(ctx, 1000); err != nil {
+		return err
+	}
+	if _, err := w.Store.RecoverExpiredAll(ctx, w.recoveryNext); err != nil {
 		return err
 	}
 	if err := w.Stream.Ensure(ctx); err != nil {
@@ -187,7 +189,7 @@ func (w *Worker) Sweep(ctx context.Context) error {
 		return err
 	}
 	for {
-		due, err := w.Store.Due(ctx, tenant, 256, w.SweepInterval)
+		due, err := w.Store.DueAll(ctx, 256, w.SweepInterval)
 		if err != nil {
 			return err
 		}
