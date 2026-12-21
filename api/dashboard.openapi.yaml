@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: EventRelay browser console API
-  version: 0.4.0
+  version: 0.5.0
   description: |
     Same-origin routes used by the embedded React console. Static assets at
     /dashboard/ contain no credentials. Login creates a random HttpOnly,
@@ -12,7 +12,9 @@ info:
     otherwise plain HTTP sessions are permitted only for loopback hosts.
     Origin must match exactly for login and mutations; mutations also require
     X-EventRelay-CSRF. Cookies never authorize /v1 or ingestion. The browser
-    router permits inspection, endpoint URL/enabled PATCH and replay only.
+    router permits tenant-scoped inspection, endpoint recovery/replay, key metadata/revocation
+    and guarded secret creation. Sessions retain tenant/key IDs and recheck active state;
+    they contain no full management key and grant no global tenant lifecycle authority.
 servers:
   - url: http://localhost:8080
 security:
@@ -256,6 +258,91 @@ paths:
         "401": {$ref: "openapi.yaml#/components/responses/Unauthorized"}
         "404": {$ref: "openapi.yaml#/components/responses/NotFound"}
         "503": {$ref: "openapi.yaml#/components/responses/InspectionUnavailable"}
+  /dashboard/api/api-keys:
+    get:
+      operationId: listDashboardKeys
+      summary: Page public key metadata for the session's tenant
+      parameters:
+        - $ref: "openapi.yaml#/components/parameters/PageLimit"
+        - $ref: "openapi.yaml#/components/parameters/BoundCursor"
+      responses:
+        "200":
+          description: Prefix and metadata only; includes revoked keys, never values, hashes or salts
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [api_keys, next_cursor]
+                properties:
+                  api_keys: {type: array, maxItems: 200, items: {$ref: "m5.openapi.yaml#/components/schemas/APIKey"}}
+                  next_cursor: {type: [string, "null"]}
+        "401": {$ref: "openapi.yaml#/components/responses/Unauthorized"}
+        "422": {$ref: "openapi.yaml#/components/responses/UnprocessableEntity"}
+        "503": {$ref: "m5.openapi.yaml#/components/responses/AuthenticationUnavailable"}
+    post:
+      operationId: createDashboardKey
+      summary: Create a tenant key whose value is returned once
+      security: [{browserSession: [], csrfNonce: []}]
+      parameters:
+        - $ref: "#/components/parameters/Origin"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "m5.openapi.yaml#/components/schemas/NewKey"}
+      responses:
+        "201":
+          description: Key metadata and one-time value; never persisted in browser storage
+          content:
+            application/json:
+              schema: {$ref: "m5.openapi.yaml#/components/schemas/KeyCreated"}
+        "401": {$ref: "openapi.yaml#/components/responses/Unauthorized"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "409": {$ref: "m5.openapi.yaml#/components/responses/MutationConflict"}
+        "422": {$ref: "openapi.yaml#/components/responses/UnprocessableEntity"}
+        "503": {$ref: "m5.openapi.yaml#/components/responses/AuthenticationUnavailable"}
+  /dashboard/api/api-keys/{id}:
+    parameters:
+      - $ref: "openapi.yaml#/components/parameters/ResourceID"
+    delete:
+      operationId: revokeDashboardKey
+      summary: Revoke an owned key, including the session's own key
+      security: [{browserSession: [], csrfNonce: []}]
+      parameters:
+        - $ref: "#/components/parameters/Origin"
+      responses:
+        "204": {description: Revoked; subsequent bearer and session requests fail}
+        "401": {$ref: "openapi.yaml#/components/responses/Unauthorized"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404": {$ref: "openapi.yaml#/components/responses/NotFound"}
+        "503": {$ref: "m5.openapi.yaml#/components/responses/AuthenticationUnavailable"}
+  /dashboard/api/endpoints/{id}/rotate-secrets:
+    parameters:
+      - $ref: "openapi.yaml#/components/parameters/ResourceID"
+    post:
+      operationId: rotateDashboardSecrets
+      summary: Replace both owned endpoint keys at an expected revision
+      description: Same one-previous-generation, database-clock grace and overlap guards as the bearer operation. New values appear only in this response.
+      security: [{browserSession: [], csrfNonce: []}]
+      parameters:
+        - $ref: "#/components/parameters/Origin"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "m5.openapi.yaml#/components/schemas/Rotation"}
+      responses:
+        "200":
+          description: New secrets, endpoint revision and previous-generation expiry
+          content:
+            application/json:
+              schema: {$ref: "m5.openapi.yaml#/components/schemas/RotationResult"}
+        "401": {$ref: "openapi.yaml#/components/responses/Unauthorized"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404": {$ref: "openapi.yaml#/components/responses/NotFound"}
+        "409": {$ref: "m5.openapi.yaml#/components/responses/MutationConflict"}
+        "422": {$ref: "openapi.yaml#/components/responses/UnprocessableEntity"}
+        "503": {$ref: "m5.openapi.yaml#/components/responses/AuthenticationUnavailable"}
 components:
   securitySchemes:
     browserSession: {type: apiKey, in: cookie, name: eventrelay_dashboard}
@@ -276,7 +363,9 @@ components:
   schemas:
     Session:
       type: object
-      required: [csrf_nonce, expires_at]
+      required: [csrf_nonce, expires_at, tenant_id, tenant_name]
       properties:
         csrf_nonce: {type: string, minLength: 40}
         expires_at: {type: string, format: date-time}
+        tenant_id: {type: string, format: uuid}
+        tenant_name: {type: string, maxLength: 128}

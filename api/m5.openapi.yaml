@@ -1,0 +1,186 @@
+openapi: 3.1.0
+info:
+  title: EventRelay M5 management extensions
+  version: 0.5.0
+  description: Implemented tenant authority, public key metadata and one-time secret creation. Bootstrap bearer authority is required for tenant lifecycle/recovery; ordinary key operations use only the authenticated tenant.
+servers: [{url: http://localhost:8080}]
+paths:
+  /v1/tenants:
+    get:
+      operationId: listTenants
+      security: [{bootstrapAuth: []}]
+      parameters: [{$ref: 'openapi.yaml#/components/parameters/PageLimit'}, {$ref: 'openapi.yaml#/components/parameters/BoundCursor'}]
+      responses:
+        '200':
+          description: Bounded public tenant metadata
+          content:
+            application/json:
+              schema: {type: object, required: [tenants, next_cursor], properties: {tenants: {type: array, maxItems: 200, items: {$ref: '#/components/schemas/Tenant'}}, next_cursor: {type: [string, 'null']}}}
+        '500': {$ref: '#/components/responses/OperationFailure'}
+        '401': {$ref: 'openapi.yaml#/components/responses/Unauthorized'}
+        '422': {$ref: 'openapi.yaml#/components/responses/UnprocessableEntity'}
+    post:
+      operationId: createTenant
+      security: [{bootstrapAuth: []}]
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/NewTenant'}}}}
+      responses:
+        '201':
+          description: Tenant and initial API-key value; value is returned only here
+          content: {application/json: {schema: {type: object, required: [tenant, api_key, value], properties: {tenant: {$ref: '#/components/schemas/Tenant'}, api_key: {$ref: '#/components/schemas/APIKey'}, value: {$ref: '#/components/schemas/KeyValue'}}}}}
+        '500': {$ref: '#/components/responses/OperationFailure'}
+        '401': {$ref: 'openapi.yaml#/components/responses/Unauthorized'}
+        '422': {$ref: 'openapi.yaml#/components/responses/UnprocessableEntity'}
+        '503': {$ref: '#/components/responses/AuthenticationUnavailable'}
+  /v1/tenants/{id}:
+    parameters: [{$ref: 'openapi.yaml#/components/parameters/ResourceID'}]
+    get:
+      operationId: getTenant
+      security: [{bootstrapAuth: []}]
+      responses:
+        '200': {description: Public tenant metadata, content: {application/json: {schema: {$ref: '#/components/schemas/Tenant'}}}}
+        '500': {$ref: '#/components/responses/OperationFailure'}
+        '401': {$ref: 'openapi.yaml#/components/responses/Unauthorized'}
+        '404': {$ref: 'openapi.yaml#/components/responses/NotFound'}
+    patch:
+      operationId: updateTenant
+      security: [{bootstrapAuth: []}]
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/TenantPatch'}}}}
+      responses:
+        '200': {description: New tenant revision, content: {application/json: {schema: {$ref: '#/components/schemas/Tenant'}}}}
+        '500': {$ref: '#/components/responses/OperationFailure'}
+        '401': {$ref: 'openapi.yaml#/components/responses/Unauthorized'}
+        '404': {$ref: 'openapi.yaml#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/MutationConflict'}
+        '422': {$ref: 'openapi.yaml#/components/responses/UnprocessableEntity'}
+  /v1/tenants/{id}/api-keys:
+    parameters: [{$ref: 'openapi.yaml#/components/parameters/ResourceID'}]
+    post:
+      operationId: createTenantRecoveryKey
+      security: [{bootstrapAuth: []}]
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/NewKey'}}}}
+      responses:
+        '201': {description: A new recovery key returned once, content: {application/json: {schema: {$ref: '#/components/schemas/KeyCreated'}}}}
+        '500': {$ref: '#/components/responses/OperationFailure'}
+        '401': {$ref: 'openapi.yaml#/components/responses/Unauthorized'}
+        '404': {$ref: 'openapi.yaml#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/MutationConflict'}
+        '503': {$ref: '#/components/responses/AuthenticationUnavailable'}
+  /v1/api-keys:
+    get:
+      operationId: listTenantKeys
+      security: [{bearerAuth: []}]
+      parameters: [{$ref: 'openapi.yaml#/components/parameters/PageLimit'}, {$ref: 'openapi.yaml#/components/parameters/BoundCursor'}]
+      responses:
+        '200':
+          description: Only the authenticated tenant; prefix and metadata, never value/hash/salt
+          content: {application/json: {schema: {type: object, required: [api_keys, next_cursor], properties: {api_keys: {type: array, maxItems: 200, items: {$ref: '#/components/schemas/APIKey'}}, next_cursor: {type: [string, 'null']}}}}}
+        '500': {$ref: '#/components/responses/OperationFailure'}
+        '401': {$ref: 'openapi.yaml#/components/responses/Unauthorized'}
+        '503': {$ref: '#/components/responses/AuthenticationUnavailable'}
+    post:
+      operationId: createTenantKey
+      security: [{bearerAuth: []}]
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/NewKey'}}}}
+      responses:
+        '201': {description: Key for the authenticated tenant returned once, content: {application/json: {schema: {$ref: '#/components/schemas/KeyCreated'}}}}
+        '500': {$ref: '#/components/responses/OperationFailure'}
+        '401': {$ref: 'openapi.yaml#/components/responses/Unauthorized'}
+        '409': {$ref: '#/components/responses/MutationConflict'}
+        '503': {$ref: '#/components/responses/AuthenticationUnavailable'}
+  /v1/api-keys/{id}:
+    parameters: [{$ref: 'openapi.yaml#/components/parameters/ResourceID'}]
+    delete:
+      operationId: revokeTenantKey
+      security: [{bearerAuth: []}]
+      responses:
+        '204': {description: Revoked; future bearer and cookie requests reject the credential}
+        '500': {$ref: '#/components/responses/OperationFailure'}
+        '401': {$ref: 'openapi.yaml#/components/responses/Unauthorized'}
+        '404': {$ref: 'openapi.yaml#/components/responses/NotFound'}
+        '503': {$ref: '#/components/responses/AuthenticationUnavailable'}
+  /v1/endpoints/{id}/rotate-secrets:
+    parameters: [{$ref: 'openapi.yaml#/components/parameters/ResourceID'}]
+    post:
+      operationId: rotateEndpointSecrets
+      security: [{bearerAuth: []}]
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/Rotation'}}}}
+      responses:
+        '200':
+          description: New keys returned once, new endpoint revision and previous-generation expiry
+          content: {application/json: {schema: {$ref: '#/components/schemas/RotationResult'}}}
+        '500': {$ref: '#/components/responses/OperationFailure'}
+        '401': {$ref: 'openapi.yaml#/components/responses/Unauthorized'}
+        '404': {$ref: 'openapi.yaml#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/MutationConflict'}
+        '422': {$ref: 'openapi.yaml#/components/responses/UnprocessableEntity'}
+components:
+  securitySchemes:
+    bearerAuth: {type: http, scheme: bearer, description: Tenant API key or bootstrap access to its implicit tenant}
+    bootstrapAuth: {type: http, scheme: bearer, description: Only the configured bootstrap token; API keys never grant tenant lifecycle authority}
+  responses:
+    MutationConflict:
+      description: conflict; stale revision, active rotation grace, protected bootstrap tenant, or retained-key capacity
+      content: {application/problem+json: {schema: {$ref: 'openapi.yaml#/components/schemas/Problem'}}}
+    OperationFailure:
+      description: internal; operation failed without disclosing database diagnostics or private material
+      content: {application/problem+json: {schema: {$ref: 'openapi.yaml#/components/schemas/Problem'}}}
+    AuthenticationUnavailable:
+      description: Authentication/database/hash capacity unavailable; retry without an authority fallback
+      headers: {Retry-After: {schema: {type: string, pattern: '^[1-9][0-9]*$'}}}
+      content: {application/problem+json: {schema: {$ref: 'openapi.yaml#/components/schemas/Problem'}}}
+  schemas:
+    Tenant:
+      type: object
+      required: [id, name, enabled, ingest_rate, ingest_burst, delivery_concurrency, revision, created_at]
+      properties:
+        id: {type: string, format: uuid}
+        name: {type: string, maxLength: 128}
+        enabled: {type: boolean}
+        ingest_rate: {type: integer, minimum: 1, maximum: 100000}
+        ingest_burst: {type: integer, minimum: 1, maximum: 100000}
+        delivery_concurrency: {type: integer, minimum: 1, maximum: 1000}
+        revision: {type: integer, minimum: 1, maximum: 2147483647}
+        created_at: {type: string, format: date-time}
+    NewTenant:
+      type: object
+      additionalProperties: false
+      required: [name]
+      properties:
+        name: {type: string, minLength: 1, maxLength: 128}
+        ingest_rate: {type: integer, minimum: 1, maximum: 100000, default: 500}
+        ingest_burst: {type: integer, minimum: 1, maximum: 100000, default: 1000}
+        delivery_concurrency: {type: integer, minimum: 1, maximum: 1000, default: 50}
+    TenantPatch:
+      type: object
+      additionalProperties: false
+      required: [expected_revision]
+      minProperties: 2
+      properties:
+        expected_revision: {type: integer, minimum: 1, maximum: 2147483647}
+        enabled: {type: boolean}
+        ingest_rate: {type: integer, minimum: 1, maximum: 100000}
+        ingest_burst: {type: integer, minimum: 1, maximum: 100000}
+        delivery_concurrency: {type: integer, minimum: 1, maximum: 1000}
+    NewKey: {type: object, additionalProperties: false, properties: {label: {type: string, maxLength: 128}}}
+    APIKey:
+      type: object
+      additionalProperties: false
+      required: [id, tenant_id, prefix, label, created_at]
+      properties:
+        id: {type: string, format: uuid}
+        tenant_id: {type: string, format: uuid}
+        prefix: {type: string, maxLength: 128}
+        label: {type: string, maxLength: 128}
+        created_at: {type: string, format: date-time}
+        last_used_at: {type: string, format: date-time}
+        revoked_at: {type: string, format: date-time}
+    KeyValue: {type: string, minLength: 59, maxLength: 59, pattern: '^er_[A-Za-z0-9_-]{12}\.[A-Za-z0-9_-]{43}$'}
+    KeyCreated: {type: object, additionalProperties: false, required: [api_key, value], properties: {api_key: {$ref: '#/components/schemas/APIKey'}, value: {$ref: '#/components/schemas/KeyValue'}}}
+    Rotation: {type: object, additionalProperties: false, required: [expected_revision], properties: {expected_revision: {type: integer, minimum: 1, maximum: 2147483647}, grace_seconds: {type: integer, minimum: 300, maximum: 86400, default: 3600}}}
+    RotationResult:
+      allOf:
+        - $ref: 'openapi.yaml#/components/schemas/EndpointWithSecrets'
+        - type: object
+          required: [previous_expires_at]
+          properties:
+            previous_expires_at: {type: string, format: date-time}
