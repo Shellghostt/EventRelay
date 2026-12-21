@@ -32,7 +32,7 @@ with exactly 10,000 attempts in 58.846/58.854 seconds under the unchanged budget
 ordered locks and commit acknowledgement are pipelined, and healthy reads skip redundant Redis group
 creation. New real-service tests protect event-before-tenant locking and deferred COMMIT failures.
 Final published Windows/Ubuntu/macOS, integration, frontend, lint and security CI is required before
-merge readiness. This file is a local PR draft; no M5 PR has been published.
+merge readiness. The feature branch is published. This file remains a PR draft; no M5 PR has been opened.
 
 ## Checklist
 

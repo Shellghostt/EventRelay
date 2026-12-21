@@ -2,7 +2,7 @@
 
 Branch: `feat/m5-implementation`, based on accepted ADR commit `5d68631` and merged M4 `3d6bd75`.
 Original measurements: 2026-11-23. Handoff resumed: 2026-12-21.
-Status: **implemented and verified locally, including repeated native throughput passes; publication/final CI pending**.
+Status: **implemented and verified locally, including repeated native throughput passes; branch published; final CI pending**.
 No M5 merge or release readiness is claimed. Original logs remain in the ignored local `.tmp/` directory.
 
 Contracts: [requirements](../phases/M5.md), [ADR 0007](../adr/0007-m5-tenancy-keys-limits-and-rotation.md),
@@ -273,12 +273,25 @@ The final restart check measured 188.099 ms for outage admissions and 242.7898 m
 deliveries while the independent Docker build also ran. The offered-rate load confirmations above
 ran serially, without the build or other Go gates competing for resources. Frontend/API contracts and
 embedded assets are unchanged by this delivery-only fix; their prior validation remains recorded above.
-The branch remains local under the user's explicit instruction. No publication or CI run is claimed.
+The branch was subsequently published with the user's authorization; see publication below.
+
+## GitHub branch publication — 2026-12-21
+
+The implementation was split into 15 focused commits plus a separate throughput fix before its first
+push. The final Git tree was verified identical to tested local commit `c493cc4`; source and embedded
+assets were unchanged. The original local history is retained on backup branch
+`backup/m5-before-small-commits-20261221` (not pushed). Historical `9792ec8` references above describe
+the original local validation snapshot, not the rewritten published history.
+
+Published branch: [feat/m5-implementation](https://github.com/Shellghostt/EventRelay/tree/feat/m5-implementation).
+The initial push at `c58914a` triggered [GitHub CI](https://github.com/Shellghostt/EventRelay/actions/runs/50779197430).
+CI was queued when publication was recorded; this documentation follow-up triggers the final-head run.
+No passing final M5 CI or merge readiness is claimed yet. No PR, merge, release or main push was performed.
 
 ## Publication handoff
 
-The accepted local implementation scope excludes publication. Final cross-platform CI, branch/PR
-publication and review remain pending; no merge, release, protection change or Docker prune is authorized.
+Branch publication is authorized and complete. Final cross-platform CI, PR publication and review
+remain pending; no merge, release, protection change or Docker prune is authorized.
 The prepared [PR description](../reviews/m5-pr-description.md) states the coordinated upgrade and gates.
 Apply migration 0005 only after stopping/draining M4 API/workers; mixed runtimes are unsupported.
 Task-owned PostgreSQL/Redis services remain running at ports 55442/56384. They can be stopped with

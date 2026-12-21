@@ -44,7 +44,7 @@ all seven [main CI jobs](https://github.com/Shellghostt/EventRelay/actions/runs/
 M5 is implemented and verified locally on `feat/m5-implementation`; [requirements](phases/M5.md) and accepted
 [ADR 0007](adr/0007-m5-tenancy-keys-limits-and-rotation.md) precede runtime changes.
 [Local validation](testing/m5-tenancy-admission-rotation.md) includes consecutive passing native throughput runs after delivery transaction pipelining.
-Publication and final M5 CI remain pending.
+The branch is published; final M5 CI is pending.
 
 Read this block first. It is the fastest way to know what is true about this repository right now.
 
@@ -59,7 +59,7 @@ m4_validation: local_and_full_ci_including_physical_redis_restart
 m4_ci: passed_all_seven_jobs
 m4_main_commit: 3d6bd756dae6ca49a3446f99b00e22e177b6b849
 m5_branch: feat/m5-implementation
-m5_validation: local_passed_publication_and_final_ci_pending
+m5_validation: local_passed_branch_published_final_ci_pending
 
 implemented:
   - Redis Streams dispatch with durable PostgreSQL republication
@@ -757,7 +757,7 @@ integration CI now runs the container restart case separately against its own se
 **Deliverable:** tenants, API keys (hashed, prefix lookup), per-tenant rate limits, idempotency keys, key
 rotation with two active secrets.
 
-Status: **Implemented and locally verified; publication and final M5 CI pending.** Follow
+Status: **Implemented and locally verified; branch published; final M5 CI pending.** Follow
 [M5 requirements](phases/M5.md) and [ADR 0007](adr/0007-m5-tenancy-keys-limits-and-rotation.md),
 which supersedes the single-tenant/static-management and ignored-idempotency M1 decisions.
 Its separate receipt table and PostgreSQL delivery cap supersede the older 9.5/9.7 sketches;

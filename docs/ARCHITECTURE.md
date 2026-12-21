@@ -9,7 +9,7 @@ and accepted [ADR 0006](adr/0006-m4-replay-and-inspection.md).
 M5 implements tenant keys, scoped bearer/browser principals, atomic admission receipts, tenant limits
 and two-generation signing-secret rotation under [requirements](phases/M5.md) and accepted
 [ADR 0007](adr/0007-m5-tenancy-keys-limits-and-rotation.md). See the
-[local validation](testing/m5-tenancy-admission-rotation.md); publication/final M5 CI remain pending.
+[local validation](testing/m5-tenancy-admission-rotation.md); the branch is published and final M5 CI remains pending.
 
 ## Context
 
