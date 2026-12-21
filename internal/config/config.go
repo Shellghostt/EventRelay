@@ -212,6 +212,9 @@ func Load(getenv func(string) string) (Config, error) {
 	if len(cfg.AdminToken) < 16 {
 		problems = append(problems, errors.New("EVENTRELAY_ADMIN_TOKEN is required and must be at least 16 characters"))
 	}
+	if strings.HasPrefix(cfg.AdminToken, "er_") {
+		problems = append(problems, errors.New("EVENTRELAY_ADMIN_TOKEN cannot use the API-key namespace"))
+	}
 
 	if cfg.HTTPTimeout >= cfg.LeaseDuration {
 		problems = append(problems, errors.New("EVENTRELAY_HTTP_TIMEOUT_SECONDS must be less than EVENTRELAY_LEASE_SECONDS"))
