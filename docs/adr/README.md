@@ -11,6 +11,7 @@ Each file records one decision that was expensive to make and would be expensive
 | [0005](0005-m3-retry-policy.md) | M3 retry policy, terminal reasons and recovery | accepted |
 | [0006](0006-m4-replay-and-inspection.md) | M4 replay accounting, inspection and browser access | accepted; merged with successful local/branch/main CI |
 | [0007](0007-m5-tenancy-keys-limits-and-rotation.md) | M5 tenancy, API keys, admission and secret rotation | accepted before implementation; supersedes 0002 decisions 2, 3 and 7 |
+| [0008](0008-m5-go-security-patch.md) | M5 Go security patch | accepted for local implementation; supersedes 0007 toolchain pin |
 
 New ADRs are numbered sequentially and never edited after acceptance. A changed mind gets a new ADR
 that supersedes the old one.
