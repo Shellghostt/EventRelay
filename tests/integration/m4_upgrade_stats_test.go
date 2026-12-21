@@ -153,7 +153,7 @@ func TestM4CounterCapacityAndEndpointRevisionOverflow(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
-	if _, err = tx.Exec(ctx, `SELECT set_config('eventrelay.worker_schema_version','4',true)`); err != nil {
+	if _, err = tx.Exec(ctx, `SELECT set_config('eventrelay.worker_schema_version','5',true)`); err != nil {
 		t.Fatal(err)
 	}
 	if _, err = tx.Exec(ctx, `UPDATE events SET replay_count=$2 WHERE id=$1`, e.ID, math.MaxInt32); err != nil {
