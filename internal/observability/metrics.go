@@ -13,7 +13,8 @@ import (
 var Registry = prometheus.NewRegistry()
 
 var (
-	PublishFailures = prometheus.NewCounter(prometheus.CounterOpts{Name: "eventrelay_publish_failures_total", Help: "Ingest publish failures; durable events are recovered by the sweeper."})
+	PublishFailures   = prometheus.NewCounter(prometheus.CounterOpts{Name: "eventrelay_publish_failures_total", Help: "Ingest publish failures; durable events are recovered by the sweeper."})
+	RateLimitDegraded = prometheus.NewCounter(prometheus.CounterOpts{Name: "eventrelay_ratelimit_degraded_total", Help: "Admission checks that failed open because Redis limiting was unavailable."})
 	// IngestTotal counts accepted and rejected ingest requests.
 	IngestTotal = prometheus.NewCounterVec(prometheus.CounterOpts{
 		Name: "eventrelay_events_ingested_total",
@@ -44,6 +45,7 @@ var (
 func init() {
 	Registry.MustRegister(
 		PublishFailures,
+		RateLimitDegraded,
 		collectors.NewGoCollector(),
 		collectors.NewProcessCollector(collectors.ProcessCollectorOpts{}),
 		IngestTotal,
