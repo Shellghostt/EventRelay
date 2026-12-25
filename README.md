@@ -2,11 +2,11 @@
 
 > Self-hosted webhook infrastructure with reliable delivery, event replay, retries and observability.
 
-![status](https://img.shields.io/badge/status-M4_verified-green)
+![status](https://img.shields.io/badge/status-M5_merged-green)
 [![license](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)
 ![Go](https://img.shields.io/badge/go-1.26-00ADD8?logo=go&logoColor=white)
 
-**Status: M1–M4 complete and merged into main.** Signed events are stored durably and dispatched through Redis Streams to
+**Status: M5 merged at `6302d1a`; M6 planning prepared, implementation Not started.** Signed events are stored durably and dispatched through Redis Streams to
 independently scaled HTTP workers. Delivery is at least once: destinations must deduplicate by event ID.
 Retries follow the documented backoff schedule with jitter and `Retry-After`, and dead letters carry a
 stable terminal reason ([ADR 0005](docs/adr/0005-m3-retry-policy.md)).
@@ -23,7 +23,7 @@ isolation, durable idempotency receipts, per-tenant admission/delivery limits an
 [Validation](docs/testing/m5-tenancy-admission-rotation.md) maps the
 [requirements](docs/phases/M5.md) to local results under accepted
 [ADR 0007](docs/adr/0007-m5-tenancy-keys-limits-and-rotation.md). Native Windows throughput now passes
-the unchanged budget after delivery transaction pipelining; the branch is published and final M5 CI is pending.
+the unchanged budget after delivery transaction pipelining; M5 merged at `6302d1a` with passing [main CI](https://github.com/Shellghostt/EventRelay/actions/runs/50783234479).
 The December security recheck uses Go 1.26.12 under
 [ADR 0008](docs/adr/0008-m5-go-security-patch.md).
 Read the [tenant/key and coordinated upgrade guide](docs/guides/tenants-keys-admission-and-rotation.md)
@@ -40,7 +40,7 @@ can read end to end does not really exist as a mature open-source project. Event
 
 | Capability | Milestone | Status |
 |---|---|---|
-| Multi-tenant webhook endpoints | M5 | **Implemented; verified locally, CI pending** |
+| Multi-tenant webhook endpoints | M5 | **Merged; source/main CI passed** |
 | Event ingestion and persistence | M1 | **Done** |
 | HMAC signature verification | M1 | **Done** |
 | Asynchronous delivery workers | M2 | **Done (merged)** |
@@ -49,9 +49,9 @@ can read end to end does not really exist as a mature open-source project. Event
 | Request inspection and delivery history | M4 | **Implemented; verified locally** |
 | Manual event replay | M4 | **Implemented; verified locally** |
 | Endpoint recovery and dashboard | M4 | **Implemented; verified locally** |
-| API key management | M5 | **Implemented; verified locally, CI pending** |
+| API key management | M5 | **Merged; source/main CI passed** |
 | OpenAPI documentation | M1 | **Done** (implemented paths only) |
-| Per-tenant rate limits | M5 | **Implemented; verified locally, CI pending** |
+| Per-tenant rate limits | M5 | **Merged; source/main CI passed** |
 | Horizontal worker scaling | M2 | **Done (merged)** |
 | Idempotency keys | M5 | **Implemented; 24-hour receipts, verified locally** |
 | Event ordering options | M6 | Not started |
@@ -216,7 +216,7 @@ M4 is merged through [PR #4](https://github.com/Shellghostt/EventRelay/pull/4), 
 | M2 | Redis Streams transport, worker pool, horizontal scaling | **Done (merged)** |
 | M3 | Retry scheduler and dead-letter queue | **Done (merged)** |
 | M4 | Dashboard, request inspection and manual replay | **Done (merged); local and all seven CI jobs pass** |
-| M5 | Multi-tenancy, API keys, rate limits, idempotency | Implemented; local gates pass, branch published; final CI pending |
+| M5 | Multi-tenancy, API keys, rate limits, idempotency | Merged; source/main CI passed |
 | M6 | Ordering options, tracing, backpressure, load test report, docs | Not started |
 
 This roadmap mirrors [docs/PLAN.md](docs/PLAN.md) section 12. If the two disagree, the plan is correct and
@@ -243,3 +243,9 @@ implemented behaviour.
 ## License
 
 Apache License 2.0 - see [LICENSE](LICENSE).
+
+## M6 planning
+
+M6 is **Not started**. Review the [phase requirements](docs/phases/M6.md) and
+[proposed ADR](docs/adr/0009-m6-production-contract.md) for scope, dependencies and unchanged release gates.
+This branch changes Markdown only; it implements no new feature and creates no release.

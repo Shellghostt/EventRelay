@@ -13,7 +13,7 @@ depends_on:
   - Redis 7.2
   - Docker (development only)
 created: 2026-11-13
-updated: 2026-11-22
+updated: 2026-12-25
 ---
 
 # EventRelay — Implementation Plan
@@ -24,6 +24,8 @@ updated: 2026-11-22
 ---
 
 ## 0. Machine context
+
+**Planning snapshot — 2026-12-25:** M5 merged through [PR #5](https://github.com/Shellghostt/EventRelay/pull/5) at `6302d1a6164639c3a2e265ac027afda6ee6acda8`; [main CI](https://github.com/Shellghostt/EventRelay/actions/runs/50783234479) passed. M6 is **Not started**; [requirements](phases/M6.md) and [proposed ADR](adr/0009-m6-production-contract.md) are planning documents only. No release is authorized.
 
 M1–M4 are complete and merged into `main`. [M3 PR #3](https://github.com/Shellghostt/EventRelay/pull/3)
 merged at `853486150244a008146e5c00b5c2749179b53da2`; its
@@ -44,7 +46,7 @@ all seven [main CI jobs](https://github.com/Shellghostt/EventRelay/actions/runs/
 M5 is implemented and verified locally on `feat/m5-implementation`; [requirements](phases/M5.md) and accepted
 [ADR 0007](adr/0007-m5-tenancy-keys-limits-and-rotation.md) precede runtime changes.
 [Local validation](testing/m5-tenancy-admission-rotation.md) includes consecutive passing native throughput runs after delivery transaction pipelining.
-The branch is published; final M5 CI is pending.
+M5 merged at `6302d1a`; [main CI](https://github.com/Shellghostt/EventRelay/actions/runs/50783234479) passed.
 
 Read this block first. It is the fastest way to know what is true about this repository right now.
 
@@ -59,7 +61,7 @@ m4_validation: local_and_full_ci_including_physical_redis_restart
 m4_ci: passed_all_seven_jobs
 m4_main_commit: 3d6bd756dae6ca49a3446f99b00e22e177b6b849
 m5_branch: feat/m5-implementation
-m5_validation: local_passed_branch_published_final_ci_pending
+m5_validation: merged_main_ci_passed
 
 implemented:
   - Redis Streams dispatch with durable PostgreSQL republication
@@ -757,7 +759,7 @@ integration CI now runs the container restart case separately against its own se
 **Deliverable:** tenants, API keys (hashed, prefix lookup), per-tenant rate limits, idempotency keys, key
 rotation with two active secrets.
 
-Status: **Implemented and locally verified; branch published; final M5 CI pending.** Follow
+Status: **Complete and merged through PR #5; source/main CI passed.** Follow
 [M5 requirements](phases/M5.md) and [ADR 0007](adr/0007-m5-tenancy-keys-limits-and-rotation.md),
 which supersedes the single-tenant/static-management and ignored-idempotency M1 decisions.
 Its separate receipt table and PostgreSQL delivery cap supersede the older 9.5/9.7 sketches;
@@ -774,9 +776,12 @@ all M2/M3 retry/fencing and M4 inspection/cycle contracts remain required. See t
 - [x] Redis down: ingestion still succeeds (fail-open) and the degraded metric increments
 - [x] Secrets are never returned after creation; only the prefix is listed
 - [x] Current bounded delivery/load gate passes (two consecutive native runs; unchanged budget)
-- [ ] Published final M5 CI passes before merge readiness
+- [x] Published M5 source/main CI passed; merge is recorded above
 
 ### M6 — Production posture
+
+Planning status: **Not started**. Follow [M6 requirements](phases/M6.md) and the
+[proposed decision record](adr/0009-m6-production-contract.md); its choices require acceptance before code.
 
 **Deliverable:** load test report with real numbers, OpenTelemetry traces, backpressure handling, ordering
 option, deployment guide, retention job, v1.0.0 tag.
