@@ -52,6 +52,12 @@ deadline. Investigate rather than extending a timeout without measurement.
 
 ## M5 to M6 retention cutover
 
+The current branch also includes capacity migration 0007. When installing it,
+apply all pending migrations and follow the additional
+[capacity cutover requirements](admission-capacity.md#upgrade-and-rollback).
+The sequence below describes the retention portion; 0006 alone is no longer the
+exact startup schema for the current runtime.
+
 1. Stop/drain every API and worker; back up PostgreSQL and verify restore separately.
 2. Apply migration `0006_m6_delivered_retention.sql` with the existing migration
    mechanism. It creates indexes without rewriting event values or M5 runtime

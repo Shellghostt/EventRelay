@@ -786,8 +786,10 @@ all M2/M3 retry/fencing and M4 inspection/cycle contracts remain required. See t
 
 Implementation status: **In progress locally**. ER-035 bounded delivered retention
 is implemented under [accepted ADR 0010](adr/0010-m6-delivered-retention.md) and its
-[operation/upgrade guide](guides/delivered-retention.md). Follow [M6 requirements](phases/M6.md)
-for remaining gates; other choices in [ADR 0009](adr/0009-m6-production-contract.md)
+[operation/upgrade guide](guides/delivered-retention.md), published with passing branch CI.
+ER-032 durable count/byte and local buffer guards follow [accepted ADR 0011](adr/0011-m6-durable-capacity.md)
+and the [capacity guide](guides/admission-capacity.md). Follow [M6 requirements](phases/M6.md)
+for remaining gates; tracing/ordering choices in [ADR 0009](adr/0009-m6-production-contract.md)
 remain proposed. M6 is not complete and no release is authorized.
 
 **Deliverable:** load test report with real numbers, OpenTelemetry traces, backpressure handling, ordering

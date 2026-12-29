@@ -9,6 +9,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Added
 
+- M6 durable pending count/byte caps shared across replicas, bounded process-wide
+  ingest buffering, atomic replay capacity and explicit 429 retry hints (ER-032,
+  [ADR 0011](docs/adr/0011-m6-durable-capacity.md)). Migration 0007 backfills active
+  charges and fails safely for an oversized existing backlog. This is not M6 release closure.
+
 - Local M6 delivered-history retention (ER-035), bounded pages and deadlines,
   live-receipt/replay/dependency protection, Redis-independent worker maintenance,
   read-only `worker retention-preview`, and additive migration 0006 indexes under
