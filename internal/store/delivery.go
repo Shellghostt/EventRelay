@@ -244,6 +244,13 @@ func (s *Store) Finish(ctx context.Context, lease Lease, result AttemptResult, d
 	// All completion writes retain their order in this transaction. Read every
 	// result, including COMMIT, before reporting success; a failed write aborts it.
 	writes := &pgx.Batch{}
+	// A terminal transition releases the shared capacity row. For HTTP 410,
+	// acquire the endpoint lock first so admission's endpoint -> capacity order
+	// cannot deadlock against capacity -> endpoint. Other completions do not
+	// mutate endpoint configuration and need no additional lock/round trip.
+	if result.Status == 410 {
+		writes.Queue(`SELECT id FROM endpoints WHERE tenant_id=$1::uuid AND id=$2::uuid FOR UPDATE`, e.TenantID.String(), e.EndpointID.String())
+	}
 	writes.Queue(`UPDATE delivery_attempts SET finished_at=now(),outcome=$3,response_status=NULLIF($4,0),error=NULLIF($5,''),duration_ms=$6 WHERE event_id=$1::uuid AND attempt_no=$2`, e.ID.String(), e.AttemptCount, result.Outcome, result.Status, errorText, result.Duration.Milliseconds())
 	writes.Queue(`UPDATE events SET status=$3,leased_by=NULL,lease_expires_at=NULL,last_error=NULLIF($4,''),
 		next_attempt_at=CASE WHEN $3='pending' THEN $5::timestamptz ELSE now() END,

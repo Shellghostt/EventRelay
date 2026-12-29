@@ -11,6 +11,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 	"github.com/shellghostt/eventrelay/internal/auth"
+	"github.com/shellghostt/eventrelay/internal/observability"
 	"github.com/shellghostt/eventrelay/internal/store"
 )
 
@@ -45,6 +46,10 @@ func toEventSummary(e store.Event) eventSummaryResponse {
 
 func (s *server) inspectionError(w http.ResponseWriter, err error) {
 	switch {
+	case errors.Is(err, store.ErrCapacityExceeded):
+		observability.CapacityRejected.WithLabelValues("durable").Inc()
+		w.Header().Set("Retry-After", "1")
+		writeProblem(w, 429, "capacity-exceeded", "Pending capacity exceeded", "Retry after the indicated delay.")
 	case errors.Is(err, store.ErrNotFound):
 		writeProblem(w, 404, "not-found", "Not found", "The requested resource was not found.")
 	case errors.Is(err, store.ErrConflict):

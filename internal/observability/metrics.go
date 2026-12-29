@@ -13,6 +13,7 @@ import (
 var Registry = prometheus.NewRegistry()
 
 var (
+	CapacityRejected  = prometheus.NewCounterVec(prometheus.CounterOpts{Name: "eventrelay_capacity_rejections_total", Help: "Capacity denials by bounded scope: buffer or durable."}, []string{"scope"})
 	RetentionRuns     = prometheus.NewCounterVec(prometheus.CounterOpts{Name: "eventrelay_retention_runs_total", Help: "Bounded retention pages by result."}, []string{"result"})
 	RetentionDeleted  = prometheus.NewCounter(prometheus.CounterOpts{Name: "eventrelay_retention_deleted_total", Help: "Delivered events removed by committed retention pages."})
 	PublishFailures   = prometheus.NewCounter(prometheus.CounterOpts{Name: "eventrelay_publish_failures_total", Help: "Ingest publish failures; durable events are recovered by the sweeper."})
@@ -46,6 +47,7 @@ var (
 
 func init() {
 	Registry.MustRegister(
+		CapacityRejected,
 		RetentionRuns,
 		RetentionDeleted,
 		PublishFailures,

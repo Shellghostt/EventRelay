@@ -74,7 +74,7 @@ func (s *Store) AcceptEvent(ctx context.Context, tenant, endpoint uuid.UUID, eve
 	}
 	e, err := scanEvent(tx.QueryRow(ctx, `INSERT INTO events(tenant_id,endpoint_id,event_type,payload,status,next_attempt_at,cycle_max_attempts) VALUES($1::uuid,$2::uuid,$3,$4::jsonb,'pending',now(),$5) RETURNING `+eventColumns, tenant.String(), endpoint.String(), eventType, string(payload), budget))
 	if err != nil {
-		return Event{}, false, err
+		return Event{}, false, capacityError(err)
 	}
 	if key != "" {
 		_, err = tx.Exec(ctx, `WITH at AS (SELECT clock_timestamp() AS now) INSERT INTO idempotency_receipts(tenant_id,endpoint_id,key_hash,request_hash,event_id,created_at,expires_at) SELECT $1::uuid,$2::uuid,$3,$4,$5::uuid,at.now,at.now+interval '24 hours' FROM at`, tenant.String(), endpoint.String(), keyHash[:], requestHash[:], e.ID.String())

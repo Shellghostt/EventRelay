@@ -78,6 +78,13 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if maxPayload <= 0 {
 		maxPayload = 256 << 10
 	}
+	if !ingestBuffers.acquire(maxPayload) {
+		observability.CapacityRejected.WithLabelValues("buffer").Inc()
+		w.Header().Set("Retry-After", "1")
+		h.reject(w, http.StatusTooManyRequests, "ingest-busy", "Ingest busy", "Retry after the indicated delay.")
+		return
+	}
+	defer ingestBuffers.release(maxPayload)
 
 	// Read the raw body first: the signature covers the exact bytes, so the
 	// body must not be decoded or re-encoded before verification.
@@ -224,6 +231,11 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		var limited *rateLimited
 		switch {
+		case errors.Is(err, store.ErrCapacityExceeded):
+			observability.CapacityRejected.WithLabelValues("durable").Inc()
+			w.Header().Set("Retry-After", "1")
+			h.reject(w, 429, "capacity-exceeded", "Pending capacity exceeded", "Retry after the indicated delay.")
+			return
 		case errors.As(err, &limited):
 			seconds := int((limited.wait + time.Second - 1) / time.Second)
 			if seconds < 1 {

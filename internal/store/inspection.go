@@ -314,7 +314,7 @@ func (s *Store) Replay(ctx context.Context, tenant, id uuid.UUID, expected int32
 		dispatch_after=clock_timestamp(),delivered_at=NULL,last_error=NULL,leased_by=NULL,lease_expires_at=NULL
 		WHERE tenant_id=$1::uuid AND id=$2::uuid RETURNING `+strings.Replace(eventColumns, "payload::text", "NULL::text", 1), tenant.String(), id.String(), budget))
 	if err != nil {
-		return Event{}, err
+		return Event{}, capacityError(err)
 	}
 	return e, tx.Commit(ctx)
 }
