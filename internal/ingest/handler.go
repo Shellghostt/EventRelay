@@ -56,6 +56,7 @@ type Handler struct {
 	Now             func() time.Time
 	Publisher       Publisher
 	Limiter         ratelimit.Limiter
+	Tracing         *observability.Tracing
 }
 
 const maxEventTypeLength = 200
@@ -191,6 +192,10 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
+	traceCtx, span := h.Tracing.StartIngest(r.Context())
+	r = r.WithContext(traceCtx)
+	traceResult, traceCommitted := "rejected", false
+	defer func() { span.End(traceResult, 0, traceCommitted) }()
 	admit := func(ctx context.Context) error {
 		if h.Limiter == nil {
 			observability.RateLimitDegraded.Inc()
@@ -264,10 +269,12 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		result = "duplicate"
 		status = http.StatusOK
 	}
+	span.SetEvent(event.ID.String())
+	traceResult, traceCommitted = result, true
 	observability.IngestTotal.WithLabelValues(result).Inc()
 	if created && h.Publisher != nil {
 		publishCtx, cancel := context.WithTimeout(r.Context(), 100*time.Millisecond)
-		if err := h.Publisher.Publish(publishCtx, store.Dispatch{TenantID: event.TenantID, EventID: event.ID}); err != nil {
+		if err := h.Publisher.Publish(publishCtx, store.Dispatch{TenantID: event.TenantID, EventID: event.ID, TraceParent: event.TraceParent}); err != nil {
 			observability.PublishFailures.Inc()
 		}
 		cancel()

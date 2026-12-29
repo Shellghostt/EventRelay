@@ -71,12 +71,22 @@ func run() error {
 	if err := st.RequireCurrentSchema(startCtx); err != nil {
 		return err
 	}
+	tracing, err := observability.NewTracing(startCtx, cfg, "eventrelay-api")
+	if err != nil {
+		return err
+	}
+	defer func() {
+		if tracing.Close() != nil {
+			log.Warn("tracing shutdown incomplete")
+		}
+	}()
 
 	transport, err := stream.Open(cfg.RedisURL)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = transport.Close() }()
+	transport.Tracing = tracing
 	limiter, err := ratelimit.Open(cfg.RedisURL, transport.Key)
 	if err != nil {
 		return err
@@ -84,7 +94,7 @@ func run() error {
 	defer func() { _ = limiter.Close() }()
 	srv := &http.Server{
 		Addr:              cfg.HTTPAddr,
-		Handler:           api.NewRouter(api.Deps{Store: st, Config: cfg, Log: log, Publisher: transport, RedisPing: transport.Ping, Limiter: limiter}),
+		Handler:           api.NewRouter(api.Deps{Store: st, Config: cfg, Log: log, Publisher: transport, RedisPing: transport.Ping, Limiter: limiter, Tracing: tracing}),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       30 * time.Second,
 		WriteTimeout:      30 * time.Second,

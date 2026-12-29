@@ -76,6 +76,9 @@ func (s *Store) AcceptEvent(ctx context.Context, tenant, endpoint uuid.UUID, eve
 	if err != nil {
 		return Event{}, false, capacityError(err)
 	}
+	if err = recordCorrelation(ctx, tx, &e); err != nil {
+		return Event{}, false, err
+	}
 	if key != "" {
 		_, err = tx.Exec(ctx, `WITH at AS (SELECT clock_timestamp() AS now) INSERT INTO idempotency_receipts(tenant_id,endpoint_id,key_hash,request_hash,event_id,created_at,expires_at) SELECT $1::uuid,$2::uuid,$3,$4,$5::uuid,at.now,at.now+interval '24 hours' FROM at`, tenant.String(), endpoint.String(), keyHash[:], requestHash[:], e.ID.String())
 		if err != nil {

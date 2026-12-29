@@ -126,14 +126,17 @@ func (s *Store) Claim(ctx context.Context, tenant, id uuid.UUID, worker string, 
 		FROM claimed c CROSS JOIN claim_endpoint p RETURNING event_id
 	)
 	SELECT c.*,p.url,p.delivery_secret,p.max_attempts,p.revision,
-	CASE WHEN p.secrets_previous_expires_at>clock_timestamp() THEN p.delivery_secret_previous END,p.secrets_previous_expires_at
+	CASE WHEN p.secrets_previous_expires_at>clock_timestamp() THEN p.delivery_secret_previous END,p.secrets_previous_expires_at,
+	COALESCE((SELECT trace_parent FROM event_trace_context WHERE event_id=$2::uuid),'')
 	FROM claimed c CROSS JOIN claim_endpoint p WHERE EXISTS(SELECT 1 FROM started)`,
 		tenant.String(), id.String(), token, fmt.Sprintf("%f seconds", duration.Seconds()), ep.ID.String(), concurrency)
 	// Commit in the same network exchange as the claim writes. The tenant lock
 	// is released by PostgreSQL without waiting for a separate client round trip.
 	writes.Queue("COMMIT")
 	completed := tx.SendBatch(ctx, writes)
-	e, err = scanEvent(completed.QueryRow(), &ep.URL, &ep.DeliverySecret, &ep.MaxAttempts, &ep.Revision, &ep.DeliverySecretPrevious, &ep.PreviousExpiresAt)
+	var parent string
+	e, err = scanEvent(completed.QueryRow(), &ep.URL, &ep.DeliverySecret, &ep.MaxAttempts, &ep.Revision, &ep.DeliverySecretPrevious, &ep.PreviousExpiresAt, &parent)
+	e.TraceParent = parent
 	tag, commitErr := completed.Exec()
 	closeErr = completed.Close()
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -280,8 +283,9 @@ func (s *Store) Finish(ctx context.Context, lease Lease, result AttemptResult, d
 }
 
 type Dispatch struct {
-	TenantID uuid.UUID
-	EventID  uuid.UUID
+	TenantID    uuid.UUID
+	EventID     uuid.UUID
+	TraceParent string
 }
 
 // Due claims a bounded page for publication. Redis loss is recovered from these rows.
@@ -303,7 +307,7 @@ func (s *Store) due(ctx context.Context, tenant any, limit int, interval time.Du
 		JOIN tenants t ON t.id=e.tenant_id
 		WHERE ($1::uuid IS NULL OR e.tenant_id=$1::uuid) AND e.status='pending' AND e.next_attempt_at<=now() AND e.dispatch_after<=now()
 		AND p.enabled AND t.enabled ORDER BY e.dispatch_after,e.id LIMIT $2 FOR UPDATE OF e SKIP LOCKED)
-		RETURNING tenant_id::text,id::text`, tenant, limit, fmt.Sprintf("%f seconds", interval.Seconds()))
+		RETURNING tenant_id::text,id::text,COALESCE((SELECT trace_parent FROM event_trace_context WHERE event_id=events.id),'')`, tenant, limit, fmt.Sprintf("%f seconds", interval.Seconds()))
 	if err != nil {
 		return nil, err
 	}
@@ -311,7 +315,7 @@ func (s *Store) due(ctx context.Context, tenant any, limit int, interval time.Du
 	out := make([]Dispatch, 0, limit)
 	for rows.Next() {
 		var d Dispatch
-		if err := rows.Scan(&d.TenantID, &d.EventID); err != nil {
+		if err := rows.Scan(&d.TenantID, &d.EventID, &d.TraceParent); err != nil {
 			return nil, err
 		}
 		out = append(out, d)

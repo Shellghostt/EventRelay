@@ -29,6 +29,7 @@ type Worker struct {
 	// RetentionDays enables independent delivered-history maintenance when positive.
 	// Production passes the validated configuration; zero disables it in embedders.
 	RetentionDays int
+	Tracing       *observability.Tracing
 	// Policy schedules retries and recovery waits. retry.Default applies when
 	// its schedule is unset; a shorter injected schedule is for tests only
 	// (ADR 0005).
@@ -155,7 +156,8 @@ func (w *Worker) consume(ctx context.Context, id string) {
 			}
 			// Once leased, crash recovery is durable; no Redis pending entry is needed.
 			_ = w.Stream.Ack(ctx, m.ID)
-			result := w.Client.Deliver(ctx, lease)
+			attemptCtx, attemptSpan := w.Tracing.StartAttempt(ctx, lease.Event.TraceParent, event.String(), lease.Event.AttemptCount, lease.Event.ReplayCount)
+			result := w.Client.Deliver(attemptCtx, lease)
 			// Capture completion before any row-lock wait. Finish invokes this
 			// calculation only after accepting the lease fences.
 			completedAt := time.Now().UTC()
@@ -173,6 +175,7 @@ func (w *Worker) consume(ctx context.Context, id string) {
 			finishCtx, finishCancel := context.WithTimeout(context.Background(), 5*time.Second)
 			err = w.Store.Finish(finishCtx, lease, result, decide)
 			finishCancel()
+			attemptSpan.End(result.Outcome, result.Status, err == nil)
 			if err != nil {
 				log.Warn("attempt completion not committed; lease recovery will retry", "event_id", event)
 				continue
