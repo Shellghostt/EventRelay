@@ -6,7 +6,7 @@
 [![license](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)
 ![Go](https://img.shields.io/badge/go-1.26-00ADD8?logo=go&logoColor=white)
 
-**Status: M5 merged at `6302d1a`; M6 planning prepared, implementation Not started.** Signed events are stored durably and dispatched through Redis Streams to
+**Status: M5 merged at `6302d1a`; M6 implementation in progress locally (ER-035 retention).** Signed events are stored durably and dispatched through Redis Streams to
 independently scaled HTTP workers. Delivery is at least once: destinations must deduplicate by event ID.
 Retries follow the documented backoff schedule with jitter and `Retry-After`, and dead letters carry a
 stable terminal reason ([ADR 0005](docs/adr/0005-m3-retry-policy.md)).
@@ -57,6 +57,11 @@ can read end to end does not really exist as a mature open-source project. Event
 | Event ordering options | M6 | Not started |
 | Distributed tracing | M6 | Not started |
 | Backpressure handling | M6 | Not started |
+| Bounded delivered-history retention | M6 | Implemented locally; [operation/upgrade guide](docs/guides/delivered-retention.md) |
+
+M6 retention [local validation](docs/testing/m6-retention.md) includes real PostgreSQL/Redis,
+native race checks and the unchanged 10,000-delivery/60-second gate. Remaining M6
+features and deployment qualification are open; this branch has not been published.
 
 ## Architecture
 

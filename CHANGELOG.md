@@ -9,6 +9,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Added
 
+- Local M6 delivered-history retention (ER-035), bounded pages and deadlines,
+  live-receipt/replay/dependency protection, Redis-independent worker maintenance,
+  read-only `worker retention-preview`, and additive migration 0006 indexes under
+  [ADR 0010](docs/adr/0010-m6-delivered-retention.md). Other M6 gates remain open;
+  this is not a v1.0.0 release.
+
 - [M5 requirements](docs/phases/M5.md) and accepted
   [ADR 0007](docs/adr/0007-m5-tenancy-keys-limits-and-rotation.md), prepared before runtime changes.
   M4 PR #4 and successful main CI form the verified baseline.

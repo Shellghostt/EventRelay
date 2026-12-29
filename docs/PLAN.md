@@ -27,6 +27,10 @@ updated: 2026-12-25
 
 **Planning snapshot — 2026-12-25:** M5 merged through [PR #5](https://github.com/Shellghostt/EventRelay/pull/5) at `6302d1a6164639c3a2e265ac027afda6ee6acda8`; [main CI](https://github.com/Shellghostt/EventRelay/actions/runs/50783234479) passed. M6 is **Not started**; [requirements](phases/M6.md) and [proposed ADR](adr/0009-m6-production-contract.md) are planning documents only. No release is authorized.
 
+**Implementation update — 2026-12-29:** Local M6 ER-035 retention is implemented
+and tested under [ADR 0010](adr/0010-m6-delivered-retention.md); see
+[executed validation and remaining gates](testing/m6-retention.md). M6 remains in progress.
+
 M1–M4 are complete and merged into `main`. [M3 PR #3](https://github.com/Shellghostt/EventRelay/pull/3)
 merged at `853486150244a008146e5c00b5c2749179b53da2`; its
 [main CI](https://github.com/Shellghostt/EventRelay/actions/runs/43802341943) passed.
@@ -634,7 +638,7 @@ Environment variables, prefix `EVENTRELAY_`. No config file in v1.
 | `EVENTRELAY_MIGRATE_ON_START` | `true` | apply pending migrations under a shared advisory lock |
 | `EVENTRELAY_ALLOW_PRIVATE_TARGETS` | `false` | allow private destinations for local testing |
 | `EVENTRELAY_TRUSTED_PROXIES` | empty | comma-separated trusted proxy CIDRs |
-| `EVENTRELAY_RETENTION_DAYS` | `30` | parsed; retention job is M6 |
+| `EVENTRELAY_RETENTION_DAYS` | `30` | delivered-history age in 24-hour days; M6 worker processes bounded pages |
 
 `EVENTRELAY_OTEL_EXPORTER` and `EVENTRELAY_OTEL_ENDPOINT` are planned for M6 and are not parsed yet.
 
@@ -780,8 +784,11 @@ all M2/M3 retry/fencing and M4 inspection/cycle contracts remain required. See t
 
 ### M6 — Production posture
 
-Planning status: **Not started**. Follow [M6 requirements](phases/M6.md) and the
-[proposed decision record](adr/0009-m6-production-contract.md); its choices require acceptance before code.
+Implementation status: **In progress locally**. ER-035 bounded delivered retention
+is implemented under [accepted ADR 0010](adr/0010-m6-delivered-retention.md) and its
+[operation/upgrade guide](guides/delivered-retention.md). Follow [M6 requirements](phases/M6.md)
+for remaining gates; other choices in [ADR 0009](adr/0009-m6-production-contract.md)
+remain proposed. M6 is not complete and no release is authorized.
 
 **Deliverable:** load test report with real numbers, OpenTelemetry traces, backpressure handling, ordering
 option, deployment guide, retention job, v1.0.0 tag.
