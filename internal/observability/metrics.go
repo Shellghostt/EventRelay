@@ -13,11 +13,14 @@ import (
 var Registry = prometheus.NewRegistry()
 
 var (
-	CapacityRejected  = prometheus.NewCounterVec(prometheus.CounterOpts{Name: "eventrelay_capacity_rejections_total", Help: "Capacity denials by bounded scope: buffer or durable."}, []string{"scope"})
-	RetentionRuns     = prometheus.NewCounterVec(prometheus.CounterOpts{Name: "eventrelay_retention_runs_total", Help: "Bounded retention pages by result."}, []string{"result"})
-	RetentionDeleted  = prometheus.NewCounter(prometheus.CounterOpts{Name: "eventrelay_retention_deleted_total", Help: "Delivered events removed by committed retention pages."})
-	PublishFailures   = prometheus.NewCounter(prometheus.CounterOpts{Name: "eventrelay_publish_failures_total", Help: "Ingest publish failures; durable events are recovered by the sweeper."})
-	RateLimitDegraded = prometheus.NewCounter(prometheus.CounterOpts{Name: "eventrelay_ratelimit_degraded_total", Help: "Admission checks that failed open because Redis limiting was unavailable."})
+	TraceDropped        = prometheus.NewCounterVec(prometheus.CounterOpts{Name: "eventrelay_trace_dropped_total", Help: "Sampled spans dropped by bounded queue, export or shutdown."}, []string{"reason"})
+	TraceExportFailures = prometheus.NewCounter(prometheus.CounterOpts{Name: "eventrelay_trace_export_failures_total", Help: "Failed bounded telemetry batches; business work is independent."})
+	TraceExported       = prometheus.NewCounter(prometheus.CounterOpts{Name: "eventrelay_trace_exported_total", Help: "Spans in successfully exported batches."})
+	CapacityRejected    = prometheus.NewCounterVec(prometheus.CounterOpts{Name: "eventrelay_capacity_rejections_total", Help: "Capacity denials by bounded scope: buffer or durable."}, []string{"scope"})
+	RetentionRuns       = prometheus.NewCounterVec(prometheus.CounterOpts{Name: "eventrelay_retention_runs_total", Help: "Bounded retention pages by result."}, []string{"result"})
+	RetentionDeleted    = prometheus.NewCounter(prometheus.CounterOpts{Name: "eventrelay_retention_deleted_total", Help: "Delivered events removed by committed retention pages."})
+	PublishFailures     = prometheus.NewCounter(prometheus.CounterOpts{Name: "eventrelay_publish_failures_total", Help: "Ingest publish failures; durable events are recovered by the sweeper."})
+	RateLimitDegraded   = prometheus.NewCounter(prometheus.CounterOpts{Name: "eventrelay_ratelimit_degraded_total", Help: "Admission checks that failed open because Redis limiting was unavailable."})
 	// IngestTotal counts accepted and rejected ingest requests.
 	IngestTotal = prometheus.NewCounterVec(prometheus.CounterOpts{
 		Name: "eventrelay_events_ingested_total",
@@ -47,6 +50,9 @@ var (
 
 func init() {
 	Registry.MustRegister(
+		TraceDropped,
+		TraceExportFailures,
+		TraceExported,
 		CapacityRejected,
 		RetentionRuns,
 		RetentionDeleted,

@@ -35,6 +35,9 @@ type Config struct {
 	LeaseDuration       time.Duration
 	AllowPrivateTargets bool
 	TrustedProxies      []netip.Prefix
+	OTELExporter        string
+	OTELEndpoint        string
+	OTELSampleRatio     float64
 }
 
 // Defaults are the values used when an optional variable is unset.
@@ -219,6 +222,9 @@ func Load(getenv func(string) string) (Config, error) {
 	if cfg.HTTPTimeout >= cfg.LeaseDuration {
 		problems = append(problems, errors.New("EVENTRELAY_HTTP_TIMEOUT_SECONDS must be less than EVENTRELAY_LEASE_SECONDS"))
 	}
+	if err := cfg.loadTracing(getenv); err != nil {
+		problems = append(problems, err)
+	}
 	if len(problems) > 0 {
 		return Config{}, errors.Join(problems...)
 	}
@@ -267,6 +273,9 @@ func LoadWorker(getenv func(string) string) (Config, error) {
 // Redacted returns the configuration safe to log.
 func (c Config) Redacted() map[string]any {
 	return map[string]any{
+		"otel_exporter":        c.OTELExporter,
+		"otel_endpoint_set":    c.OTELEndpoint != "",
+		"otel_sample_ratio":    c.OTELSampleRatio,
 		"http_addr":            c.HTTPAddr,
 		"postgres_dsn":         redactDSN(c.PostgresDSN),
 		"redis_configured":     c.RedisURL != "",
