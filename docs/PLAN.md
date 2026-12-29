@@ -639,8 +639,12 @@ Environment variables, prefix `EVENTRELAY_`. No config file in v1.
 | `EVENTRELAY_ALLOW_PRIVATE_TARGETS` | `false` | allow private destinations for local testing |
 | `EVENTRELAY_TRUSTED_PROXIES` | empty | comma-separated trusted proxy CIDRs |
 | `EVENTRELAY_RETENTION_DAYS` | `30` | delivered-history age in 24-hour days; M6 worker processes bounded pages |
+| `EVENTRELAY_OTEL_EXPORTER` | `none` | `none` or opt-in `otlp-http` |
+| `EVENTRELAY_OTEL_ENDPOINT` | empty | explicit HTTP(S) `/v1/traces` endpoint; required only when enabled |
+| `EVENTRELAY_OTEL_SAMPLE_RATIO` | `0.1` | finite root sampling ratio in [0,1]; persisted parent controls downstream spans |
 
-`EVENTRELAY_OTEL_EXPORTER` and `EVENTRELAY_OTEL_ENDPOINT` are planned for M6 and are not parsed yet.
+See [event tracing](guides/event-tracing.md) for privacy, finite queues, collector
+failure behavior, sampling and the coordinated schema upgrade.
 
 M2 adds `EVENTRELAY_ALLOW_PRIVATE_TARGETS` (false) and `EVENTRELAY_TRUSTED_PROXIES`
 (empty, comma-separated CIDRs). Only X-Forwarded-For from explicitly trusted peers is considered;
@@ -789,8 +793,10 @@ is implemented under [accepted ADR 0010](adr/0010-m6-delivered-retention.md) and
 [operation/upgrade guide](guides/delivered-retention.md), published with passing branch CI.
 ER-032 durable count/byte and local buffer guards follow [accepted ADR 0011](adr/0011-m6-durable-capacity.md)
 and the [capacity guide](guides/admission-capacity.md). Follow [M6 requirements](phases/M6.md)
-for remaining gates; tracing/ordering choices in [ADR 0009](adr/0009-m6-production-contract.md)
-remain proposed. M6 is not complete and no release is authorized.
+for remaining gates. ER-031 tracing follows accepted [ADR 0012](adr/0012-m6-bounded-tracing.md),
+[0013](adr/0013-m6-sdk-resource-export-boundary.md) and the [tracing guide](guides/event-tracing.md).
+Ordering choices in [ADR 0009](adr/0009-m6-production-contract.md) remain proposed.
+M6 is not complete and no release is authorized.
 
 **Deliverable:** load test report with real numbers, OpenTelemetry traces, backpressure handling, ordering
 option, deployment guide, retention job, v1.0.0 tag.

@@ -9,6 +9,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Added
 
+- M6 opt-in OpenTelemetry/OTLP HTTP tracing (ER-031): private durable correlation,
+  cross-process publication/attempt IDs, finite nonblocking export queues and
+  deadlines, sampled-parent continuity, explicit loss counters/logs and export-side
+  resource filtering. Migration 0008 leaves legacy history untraced. OTel v1.48.0,
+  audited `x/net` v0.64.0 / selected `x/crypto` v0.60.0 and refreshed Go notices
+  retain Go 1.26.12. See [tracing operations](docs/guides/event-tracing.md).
+
 - M6 durable pending count/byte caps shared across replicas, bounded process-wide
   ingest buffering, atomic replay capacity and explicit 429 retry hints (ER-032,
   [ADR 0011](docs/adr/0011-m6-durable-capacity.md)). Migration 0007 backfills active

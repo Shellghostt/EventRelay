@@ -90,6 +90,10 @@ retention and DLQ monitoring remain separate operational responsibilities.
 
 ## Upgrade and rollback
 
+The current branch additionally includes tracing migration 0008. Apply all pending
+migrations and follow [tracing cutover](event-tracing.md#upgrade-and-rollback);
+0007 alone is not the exact startup schema for the current runtime.
+
 Stop/drain API and worker processes and back up the M6-retention/0006 database
 before migration 0007. It backfills every event's charge and the singleton's active
 totals, retaining IDs, receipts and histories. It intentionally blocks while adding
