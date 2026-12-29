@@ -12,6 +12,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/shellghostt/eventrelay/internal/delivery"
+	"github.com/shellghostt/eventrelay/internal/observability"
 	"github.com/shellghostt/eventrelay/internal/retry"
 	"github.com/shellghostt/eventrelay/internal/store"
 	"github.com/shellghostt/eventrelay/internal/stream"
@@ -25,6 +26,9 @@ type Worker struct {
 	Concurrency   int
 	LeaseDuration time.Duration
 	SweepInterval time.Duration
+	// RetentionDays enables independent delivered-history maintenance when positive.
+	// Production passes the validated configuration; zero disables it in embedders.
+	RetentionDays int
 	// Policy schedules retries and recovery waits. retry.Default applies when
 	// its schedule is unset; a shorter injected schedule is for tests only
 	// (ADR 0005).
@@ -35,18 +39,43 @@ type Worker struct {
 }
 
 func (w *Worker) Run(ctx context.Context) error {
-	if w.Concurrency < 1 || w.LeaseDuration <= 0 || w.SweepInterval <= 0 {
+	if w.Concurrency < 1 || w.LeaseDuration <= 0 || w.SweepInterval <= 0 || w.RetentionDays < 0 || w.RetentionDays > 3650 {
 		return errors.New("invalid worker configuration")
 	}
 	var wg sync.WaitGroup
 	wg.Add(1)
 	go func() { defer wg.Done(); w.sweepLoop(ctx) }()
+	if w.RetentionDays > 0 {
+		wg.Add(1)
+		go func() { defer wg.Done(); w.retentionLoop(ctx) }()
+	}
 	for i := 0; i < w.Concurrency; i++ {
 		wg.Add(1)
 		go func() { defer wg.Done(); w.consume(ctx, uuid.NewString()) }()
 	}
 	wg.Wait()
 	return nil
+}
+
+func (w *Worker) retentionLoop(ctx context.Context) {
+	for ctx.Err() == nil {
+		result, err := w.Store.PurgeDelivered(ctx, w.RetentionDays, store.RetentionBatchLimit, false)
+		if err != nil {
+			if ctx.Err() == nil {
+				observability.RetentionRuns.WithLabelValues("error").Inc()
+				w.logger().Warn("retention page failed; will retry")
+			}
+		} else {
+			observability.RetentionRuns.WithLabelValues("success").Inc()
+			observability.RetentionDeleted.Add(float64(result.Deleted))
+			if result.Deleted > 0 {
+				w.logger().Info("delivered history purged", "deleted", result.Deleted)
+			}
+		}
+		if !wait(ctx, time.Minute) {
+			return
+		}
+	}
 }
 
 func (w *Worker) logger() *slog.Logger {

@@ -13,6 +13,8 @@ import (
 var Registry = prometheus.NewRegistry()
 
 var (
+	RetentionRuns     = prometheus.NewCounterVec(prometheus.CounterOpts{Name: "eventrelay_retention_runs_total", Help: "Bounded retention pages by result."}, []string{"result"})
+	RetentionDeleted  = prometheus.NewCounter(prometheus.CounterOpts{Name: "eventrelay_retention_deleted_total", Help: "Delivered events removed by committed retention pages."})
 	PublishFailures   = prometheus.NewCounter(prometheus.CounterOpts{Name: "eventrelay_publish_failures_total", Help: "Ingest publish failures; durable events are recovered by the sweeper."})
 	RateLimitDegraded = prometheus.NewCounter(prometheus.CounterOpts{Name: "eventrelay_ratelimit_degraded_total", Help: "Admission checks that failed open because Redis limiting was unavailable."})
 	// IngestTotal counts accepted and rejected ingest requests.
@@ -44,6 +46,8 @@ var (
 
 func init() {
 	Registry.MustRegister(
+		RetentionRuns,
+		RetentionDeleted,
 		PublishFailures,
 		RateLimitDegraded,
 		collectors.NewGoCollector(),

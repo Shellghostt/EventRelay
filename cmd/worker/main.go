@@ -3,6 +3,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"github.com/shellghostt/eventrelay/internal/config"
 	"github.com/shellghostt/eventrelay/internal/delivery"
@@ -30,6 +31,10 @@ func main() {
 	}
 }
 func run() error {
+	preview := len(os.Args) == 2 && os.Args[1] == "retention-preview"
+	if len(os.Args) > 1 && !preview {
+		return fmt.Errorf("usage: worker [version|retention-preview]")
+	}
 	cfg, err := config.LoadWorker(os.Getenv)
 	if err != nil {
 		return err
@@ -44,13 +49,20 @@ func run() error {
 		return err
 	}
 	defer st.Close()
-	if cfg.MigrateOnStart {
+	if cfg.MigrateOnStart && !preview {
 		if err := st.Migrate(start, migrations.FS); err != nil {
 			return err
 		}
 	}
 	if err := st.RequireCurrentSchema(start); err != nil {
 		return err
+	}
+	if preview {
+		result, err := st.PurgeDelivered(ctx, cfg.RetentionDays, store.RetentionBatchLimit, true)
+		if err != nil {
+			return err
+		}
+		return json.NewEncoder(os.Stdout).Encode(result)
 	}
 	transport, err := stream.Open(cfg.RedisURL)
 	if err != nil {
@@ -59,7 +71,7 @@ func run() error {
 	defer func() { _ = transport.Close() }()
 	client := delivery.New(cfg.HTTPTimeout, cfg.AllowPrivateTargets)
 	defer client.Close()
-	w := worker.Worker{Store: st, Stream: transport, Client: client, Log: log, Concurrency: cfg.Workers, LeaseDuration: cfg.LeaseDuration, SweepInterval: cfg.SweepInterval}
+	w := worker.Worker{Store: st, Stream: transport, Client: client, Log: log, Concurrency: cfg.Workers, LeaseDuration: cfg.LeaseDuration, SweepInterval: cfg.SweepInterval, RetentionDays: cfg.RetentionDays}
 	log.Info("worker started", "concurrency", cfg.Workers, "version", version)
 	return w.Run(ctx)
 }

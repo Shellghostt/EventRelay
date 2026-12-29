@@ -9,7 +9,7 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-const CurrentSchema = "0005_m5_tenancy_keys_limits.sql"
+const CurrentSchema = "0006_m6_delivered_retention.sql"
 const MaxTenantKeys = 1000
 
 type Tenant struct {
@@ -65,7 +65,7 @@ func scanKey(r rowScanner, extra ...any) (APIKey, error) {
 func (s *Store) RequireCurrentSchema(ctx context.Context) error {
 	var version string
 	if err := s.pool.QueryRow(ctx, `SELECT version FROM schema_migrations ORDER BY version DESC LIMIT 1`).Scan(&version); err != nil || version != CurrentSchema {
-		return errors.New("M5 requires its exact prepared schema; stop old runtimes and apply migration 0005")
+		return errors.New("runtime requires its exact prepared schema; stop old runtimes and apply migration 0006")
 	}
 	return nil
 }
