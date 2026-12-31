@@ -17,6 +17,7 @@ Each file records one decision that was expensive to make and would be expensive
 | [0011](0011-m6-durable-capacity.md) | Durable pending capacity and ingest buffering | accepted for local implementation; ER-032 portion of 0009 |
 | [0012](0012-m6-bounded-tracing.md) | Optional bounded event tracing | accepted for local implementation; ER-031 portion of 0009 |
 | [0013](0013-m6-sdk-resource-export-boundary.md) | Enforce resource allowlist at tracing export | accepted; clarifies SDK environment handling in 0012 |
+| [0014](0014-m6-ordered-sender-progression.md) | Opt-in ordered sender progression | accepted; resolves ER-033 and the PLAN ordering/stretch conflict |
 
 New ADRs are numbered sequentially and never edited after acceptance. A changed mind gets a new ADR
 that supersedes the old one.
