@@ -77,6 +77,8 @@ are offers never sent, not service rejections or admissions. All accepted events
 in these phases are durably completed after their stated drains; attempts and
 receiver calls reconcile exactly. No ordered first-attempt progression violation
 or capacity-ledger drift was found. All phases end with zero active work.
+First-attempt latency is calculated from persisted `a.started_at-e.received_at`;
+it includes time inside the admission transaction, not just time after commit.
 
 These are **failed latency/performance results**, despite eventual delivery. At
 the end of the healthy offer interval only 22,276 events were delivered; the
@@ -167,6 +169,48 @@ evidence for that environment, not an override for this failure. PostgreSQL logs
 also record repeated WAL-triggered checkpoints during the long run; further
 profiling must distinguish contention, storage/checkpoint effects and deployment
 configuration. No durability or resource limit was weakened to obtain a pass.
+
+## Runner validation and fresh repetitions
+
+The PowerShell runner was executed end to end on fresh owned fixtures. An initial
+fresh repetition at `1bbbf59` also failed the unchanged original gate: 9,963
+delivered / 9,971 attempts at 68.866s, before its existing drain deadline expired.
+The latest repetition at `dda9ff4b421561263b7164d25ed70b89d82d7941` succeeds:
+
+```text
+mode=smoke qualification_exit=0 original_load_exit=0
+delivered=10000 attempts=10000 elapsed=58.848017891s rate_per_min=10195.76
+ingest_p50=3.175037ms ingest_p99=80.134314ms
+heap_after_gc=[2372184 2439936 2480424 2698952 2581528]
+--- PASS: TestSustainedDelivery (62.25s)
+```
+
+All attempts/deliveries and the 60-second budget remain exact. This slice changes
+test tooling and documentation; it introduces no application runtime optimization.
+Keep both failures and this pass: a fresh successful repetition does not establish
+long-run stability or erase the full qualification's failures.
+
+Smoke mode now consistently checks functional reconciliation/expected admission
+and saturation behavior; full mode alone enforces the five-minute latency/rate
+targets. The initial harness accidentally enforced the combined full latency
+thresholds in smoke too; `dda9ff4` corrects that mode distinction, preserving every
+full-mode threshold and the original gate in both modes. For example, the final
+smoke's short healthy phase records 161-ms ingest / 669.913-ms first-attempt p99;
+its functional pass is explicitly **not** a latency qualification. The initial
+failed full baseline remains the full-mode evidence, not the smoke result.
+
+The latest smoke verifies explicit first-attempt coverage and coherent active/
+delivered snapshots; all accepted events finish in every short phase. The runner
+retains raw logs, returns nonzero for performance failures, and cleans up its exact
+owned containers/anonymous volumes/network on both success and failure. Final
+label inventories show no remaining task fixtures. Existing project data is unused.
+
+Local default native `go test -race -count=1 ./...`, vet and full-repository lint
+pass (0 lint issues); real-service/opt-in tests skip in that default invocation.
+The independent real-service full and smoke executions above are their actual
+evidence. Documentation links and unchanged original fixture comparisons pass.
+Hosted CI must be associated with its exact head and does not execute these opt-in
+full-performance scenarios by default.
 
 ER-034 remains open until the unchanged budgets pass with the
 required hardware evidence, including the 10,000-event periodic process-kill
