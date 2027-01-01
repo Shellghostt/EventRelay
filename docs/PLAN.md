@@ -13,7 +13,7 @@ depends_on:
   - Redis 7.2
   - Docker (development only)
 created: 2026-11-13
-updated: 2026-11-22
+updated: 2026-12-25
 ---
 
 # EventRelay — Implementation Plan
@@ -24,6 +24,12 @@ updated: 2026-11-22
 ---
 
 ## 0. Machine context
+
+**Planning snapshot — 2026-12-25:** M5 merged through [PR #5](https://github.com/Shellghostt/EventRelay/pull/5) at `6302d1a6164639c3a2e265ac027afda6ee6acda8`; [main CI](https://github.com/Shellghostt/EventRelay/actions/runs/50783234479) passed. M6 is **Not started**; [requirements](phases/M6.md) and [proposed ADR](adr/0009-m6-production-contract.md) are planning documents only. No release is authorized.
+
+**Implementation update — 2026-12-29:** Local M6 ER-035 retention is implemented
+and tested under [ADR 0010](adr/0010-m6-delivered-retention.md); see
+[executed validation and remaining gates](testing/m6-retention.md). M6 remains in progress.
 
 M1–M4 are complete and merged into `main`. [M3 PR #3](https://github.com/Shellghostt/EventRelay/pull/3)
 merged at `853486150244a008146e5c00b5c2749179b53da2`; its
@@ -44,7 +50,7 @@ all seven [main CI jobs](https://github.com/Shellghostt/EventRelay/actions/runs/
 M5 is implemented and verified locally on `feat/m5-implementation`; [requirements](phases/M5.md) and accepted
 [ADR 0007](adr/0007-m5-tenancy-keys-limits-and-rotation.md) precede runtime changes.
 [Local validation](testing/m5-tenancy-admission-rotation.md) includes consecutive passing native throughput runs after delivery transaction pipelining.
-The branch is published; final M5 CI is pending.
+M5 merged at `6302d1a`; [main CI](https://github.com/Shellghostt/EventRelay/actions/runs/50783234479) passed.
 
 Read this block first. It is the fastest way to know what is true about this repository right now.
 
@@ -59,7 +65,7 @@ m4_validation: local_and_full_ci_including_physical_redis_restart
 m4_ci: passed_all_seven_jobs
 m4_main_commit: 3d6bd756dae6ca49a3446f99b00e22e177b6b849
 m5_branch: feat/m5-implementation
-m5_validation: local_passed_branch_published_final_ci_pending
+m5_validation: merged_main_ci_passed
 
 implemented:
   - Redis Streams dispatch with durable PostgreSQL republication
@@ -171,11 +177,11 @@ Inspection and manual replay APIs belong to M4. No dashboard, no rate limits, no
 ### v1.0 — public release (M4–M6)
 
 Adds dashboard, API keys and tenant isolation, idempotency keys, rate limits, replay UI, tracing, load test
-report, deployment documentation.
+report, opt-in per-endpoint ordered sender progression and deployment documentation.
 
 ### Post-1.0 — explicitly deferred
 
-Event ordering per endpoint (M6 stretch, behind a flag), payload transforms, batch ingestion, S3 archival,
+Payload transforms, batch ingestion, S3 archival,
 OpenTelemetry collector deployment guidance, MySQL support.
 
 > Anything not in v0.1 or v1.0 is **not** in the backlog and must not appear in the README roadmap.
@@ -572,6 +578,12 @@ This supersedes the old unused event-column/index sketch; see ADR 0007 and the t
 `N` is `delivered` or `dead_lettered`. This introduces head-of-line blocking — document it. Ordering is not
 global, not per tenant, and not available for events that have been replayed out of sequence.
 
+Implemented under [ADR 0014](adr/0014-m6-ordered-sender-progression.md): positive
+monotonic sequence identities, drained mode changes, latest-sequenced-tail replay
+and old-runtime guards. This is sender claim progression, not receiver processing
+order. See [ordering operations](guides/ordered-delivery.md) and
+[local validation](testing/m6-ordering.md). The original unordered load gate is unchanged.
+
 ### 9.7 Rate limiting (M5)
 
 Redis-time token bucket per tenant: `ingest_rate` (default 500/s, burst 1000). Delivery concurrency
@@ -632,9 +644,13 @@ Environment variables, prefix `EVENTRELAY_`. No config file in v1.
 | `EVENTRELAY_MIGRATE_ON_START` | `true` | apply pending migrations under a shared advisory lock |
 | `EVENTRELAY_ALLOW_PRIVATE_TARGETS` | `false` | allow private destinations for local testing |
 | `EVENTRELAY_TRUSTED_PROXIES` | empty | comma-separated trusted proxy CIDRs |
-| `EVENTRELAY_RETENTION_DAYS` | `30` | parsed; retention job is M6 |
+| `EVENTRELAY_RETENTION_DAYS` | `30` | delivered-history age in 24-hour days; M6 worker processes bounded pages |
+| `EVENTRELAY_OTEL_EXPORTER` | `none` | `none` or opt-in `otlp-http` |
+| `EVENTRELAY_OTEL_ENDPOINT` | empty | explicit HTTP(S) `/v1/traces` endpoint; required only when enabled |
+| `EVENTRELAY_OTEL_SAMPLE_RATIO` | `0.1` | finite root sampling ratio in [0,1]; persisted parent controls downstream spans |
 
-`EVENTRELAY_OTEL_EXPORTER` and `EVENTRELAY_OTEL_ENDPOINT` are planned for M6 and are not parsed yet.
+See [event tracing](guides/event-tracing.md) for privacy, finite queues, collector
+failure behavior, sampling and the coordinated schema upgrade.
 
 M2 adds `EVENTRELAY_ALLOW_PRIVATE_TARGETS` (false) and `EVENTRELAY_TRUSTED_PROXIES`
 (empty, comma-separated CIDRs). Only X-Forwarded-For from explicitly trusted peers is considered;
@@ -757,7 +773,7 @@ integration CI now runs the container restart case separately against its own se
 **Deliverable:** tenants, API keys (hashed, prefix lookup), per-tenant rate limits, idempotency keys, key
 rotation with two active secrets.
 
-Status: **Implemented and locally verified; branch published; final M5 CI pending.** Follow
+Status: **Complete and merged through PR #5; source/main CI passed.** Follow
 [M5 requirements](phases/M5.md) and [ADR 0007](adr/0007-m5-tenancy-keys-limits-and-rotation.md),
 which supersedes the single-tenant/static-management and ignored-idempotency M1 decisions.
 Its separate receipt table and PostgreSQL delivery cap supersede the older 9.5/9.7 sketches;
@@ -774,9 +790,25 @@ all M2/M3 retry/fencing and M4 inspection/cycle contracts remain required. See t
 - [x] Redis down: ingestion still succeeds (fail-open) and the degraded metric increments
 - [x] Secrets are never returned after creation; only the prefix is listed
 - [x] Current bounded delivery/load gate passes (two consecutive native runs; unchanged budget)
-- [ ] Published final M5 CI passes before merge readiness
+- [x] Published M5 source/main CI passed; merge is recorded above
 
 ### M6 — Production posture
+
+Implementation status: **In progress locally**. ER-035 bounded delivered retention
+is implemented under [accepted ADR 0010](adr/0010-m6-delivered-retention.md) and its
+[operation/upgrade guide](guides/delivered-retention.md), published with passing branch CI.
+ER-032 durable count/byte and local buffer guards follow [accepted ADR 0011](adr/0011-m6-durable-capacity.md)
+and the [capacity guide](guides/admission-capacity.md). Follow [M6 requirements](phases/M6.md)
+for remaining gates. ER-031 tracing follows accepted [ADR 0012](adr/0012-m6-bounded-tracing.md),
+[0013](adr/0013-m6-sdk-resource-export-boundary.md) and the [tracing guide](guides/event-tracing.md).
+ER-033 ordering follows accepted [ADR 0014](adr/0014-m6-ordered-sender-progression.md)
+and its [usage/upgrade guide](guides/ordered-delivery.md). The remaining sustained
+qualification and deployment gates stay open.
+ER-034's [combined-load/resource baseline](testing/m6-load-qualification.md)
+now records failed latency and five-minute ingest targets under
+[ADR 0015](adr/0015-m6-load-qualification-method.md). Keep those failures visible
+and the existing budgets unchanged while profiling the bottleneck.
+M6 is not complete and no release is authorized.
 
 **Deliverable:** load test report with real numbers, OpenTelemetry traces, backpressure handling, ordering
 option, deployment guide, retention job, v1.0.0 tag.
@@ -786,7 +818,7 @@ option, deployment guide, retention job, v1.0.0 tag.
 - [ ] `tests/load` report committed under `docs/benchmarks/` with hardware described
 - [ ] Traces span ingest → publish → attempt with the same `event_id`
 - [ ] Sustained ingest above capacity produces `429`, not OOM
-- [ ] Ordered endpoint delivers strictly in sequence, documented with its latency cost
+- [x] Ordered endpoint serializes sender claim progression; controlled head-of-line cost is documented (ADR 0014; no receiver-order guarantee)
 - [ ] Deployment guide tested on a clean VM
 - [ ] `CHANGELOG.md` has v1.0.0 and every feature is marked complete in the README roadmap
 
@@ -965,6 +997,8 @@ events, how to restore from backup.
 2. How does replay preserve lifetime attempt history while resetting its scheduling budget? *Resolved by
    accepted ADR 0006 and migration 0004: integer lifetime numbering, frozen delivery cycles and a fenced cutover.*
 3. Is per-endpoint ordered delivery worth the head-of-line blocking in v1.0, or should it stay post-1.0?
+   *Resolved by accepted ADR 0014: opt-in sender claim progression is a required M6
+   capability, with its head-of-line cost documented separately from the unchanged load gate.*
 
 ---
 

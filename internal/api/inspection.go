@@ -11,6 +11,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 	"github.com/shellghostt/eventrelay/internal/auth"
+	"github.com/shellghostt/eventrelay/internal/observability"
 	"github.com/shellghostt/eventrelay/internal/store"
 )
 
@@ -45,6 +46,16 @@ func toEventSummary(e store.Event) eventSummaryResponse {
 
 func (s *server) inspectionError(w http.ResponseWriter, err error) {
 	switch {
+	case errors.Is(err, store.ErrOrderingBusy):
+		writeProblem(w, 409, "ordering-active", "Ordering mode conflict", "Drain pending work and leases before changing ordering mode, then retry the current version.")
+	case errors.Is(err, store.ErrOrderedReplay):
+		writeProblem(w, 409, "ordered-replay-conflict", "Ordered replay conflict", "Ordered replay requires the latest sequenced admission and no other active work.")
+	case errors.Is(err, store.ErrSequenceExhausted):
+		writeProblem(w, 409, "ordering-exhausted", "Sequence exhausted", "The endpoint sequence has no remaining capacity.")
+	case errors.Is(err, store.ErrCapacityExceeded):
+		observability.CapacityRejected.WithLabelValues("durable").Inc()
+		w.Header().Set("Retry-After", "1")
+		writeProblem(w, 429, "capacity-exceeded", "Pending capacity exceeded", "Retry after the indicated delay.")
 	case errors.Is(err, store.ErrNotFound):
 		writeProblem(w, 404, "not-found", "Not found", "The requested resource was not found.")
 	case errors.Is(err, store.ErrConflict):
@@ -234,12 +245,13 @@ func (s *server) patchEndpoint(w http.ResponseWriter, r *http.Request) {
 		ExpectedRevision *int32  `json:"expected_revision"`
 		URL              *string `json:"url"`
 		Enabled          *bool   `json:"enabled"`
+		Ordered          *bool   `json:"ordered"`
 	}
 	if !decodeMutation(w, r, &req) {
 		return
 	}
-	if req.ExpectedRevision == nil || *req.ExpectedRevision < 1 || (req.URL == nil && req.Enabled == nil) {
-		writeProblem(w, 422, "invalid-body", "Invalid request body", "expected_revision and at least one of url/enabled are required.")
+	if req.ExpectedRevision == nil || *req.ExpectedRevision < 1 || (req.URL == nil && req.Enabled == nil && req.Ordered == nil) {
+		writeProblem(w, 422, "invalid-body", "Invalid request body", "expected_revision and at least one of url/enabled/ordered are required.")
 		return
 	}
 	if req.URL != nil {
@@ -250,7 +262,7 @@ func (s *server) patchEndpoint(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	e, err := s.store.UpdateEndpoint(r.Context(), auth.TenantID(r.Context()), id, store.EndpointPatch{ExpectedRevision: *req.ExpectedRevision, URL: req.URL, Enabled: req.Enabled})
+	e, err := s.store.UpdateEndpoint(r.Context(), auth.TenantID(r.Context()), id, store.EndpointPatch{ExpectedRevision: *req.ExpectedRevision, URL: req.URL, Enabled: req.Enabled, Ordered: req.Ordered})
 	if err != nil {
 		s.inspectionError(w, err)
 		return

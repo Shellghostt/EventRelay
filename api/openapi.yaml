@@ -146,6 +146,14 @@ paths:
         Per-tenant Redis buckets default to 500/s with a 1,000 burst. A denial
         returns 429 and a positive Retry-After. Redis limiting/publication failure
         is bounded and fails open; success still requires a PostgreSQL commit.
+
+        Durable pending/in-flight capacity is shared across all API/worker replicas:
+        by default 100,000 events and 1,073,741,824 charged bytes (UTF-8 JSONB text
+        plus event type). Healthy saturation returns 429 capacity-exceeded and
+        Retry-After: 1. Matching live receipts still return 200 at durable saturation.
+        A process-wide pre-body guard bounds 64 buffered requests and 64 MiB of
+        configured maximum-body reservations. It may return 429 ingest-busy before
+        authentication, including for a duplicate; retry after the indicated delay.
       operationId: ingestEvent
       security: []
       parameters:
@@ -210,7 +218,7 @@ paths:
         "404":
           $ref: "#/components/responses/NotFound"
         "409":
-          description: endpoint-disabled or idempotency-conflict; no durable admission
+          description: endpoint-disabled, idempotency-conflict, ordering-active or ordering-exhausted; no durable admission
           content:
             application/problem+json:
               schema:
@@ -224,7 +232,7 @@ paths:
         "422":
           $ref: "#/components/responses/UnprocessableEntity"
         "429":
-          description: Tenant bucket denied admission; no event or receipt was committed
+          description: rate-limited, capacity-exceeded or ingest-busy; no event or receipt was committed
           headers:
             Retry-After:
               description: Positive whole seconds before retrying
@@ -390,8 +398,14 @@ paths:
         cycle, removes active DLQ membership, advances once and persists the due
         time atomically. Creates no HTTP attempt. Redis publication is unnecessary
         for acceptance; durable sweeps resume dispatch after Redis returns.
+        Replay also reacquires shared pending count/byte capacity. Healthy
+        saturation returns 429 with Retry-After: 1 and leaves the prior cycle,
+        dead-letter membership and replay count unchanged.
         A previously delivered event can repeat a destination effect. Never
         automatically retry a stale/conflicting mutation with a newer version.
+        While ordering is enabled, replay requires the latest sequenced admission
+        and no other active work. Older or unsequenced replay returns 409
+        ordered-replay-conflict without changing history or capacity.
       requestBody:
         required: true
         content:
@@ -407,6 +421,7 @@ paths:
         "404": {$ref: "#/components/responses/NotFound"}
         "409": {$ref: "#/components/responses/StateConflict"}
         "422": {$ref: "#/components/responses/UnprocessableEntity"}
+        "429": {$ref: "#/components/responses/CapacityExceeded"}
         "503": {$ref: "#/components/responses/InspectionUnavailable"}
 
   /v1/endpoints/{id}:
@@ -432,11 +447,14 @@ paths:
       operationId: updateEndpoint
       security: [{bearerAuth: []}]
       description: |
-        Only URL/enabled are editable; budgets and secrets are not. Every operator
+        URL/enabled/ordered are editable; budgets and secrets are not. Every operator
         PATCH advances revision. A 410 from a claim at an older revision cannot
         disable this corrected configuration. URL validation sends no probe;
         delivery-time SSRF checks still apply. Disabling retains pending events
         and existing leases; re-enabling allows durable dispatch to resume.
+        Changing ordered mode requires no pending/in-flight event or residual
+        lease. It serializes future sender claims, not receiver processing order.
+        A busy mode change returns 409 ordering-active and preserves the revision.
       requestBody:
         required: true
         content:
@@ -495,8 +513,17 @@ components:
         ordinary management scope; it never selects another tenant from request data.
 
   responses:
+    CapacityExceeded:
+      description: Durable pending count/byte capacity exceeded; no replay transition committed
+      headers:
+        Retry-After:
+          description: Positive retry hint in whole seconds, not a capacity reservation
+          schema: {type: string, pattern: "^[1-9][0-9]*$"}
+      content:
+        application/problem+json:
+          schema: {$ref: "#/components/schemas/Problem"}
     StateConflict:
-      description: state-conflict; stale version, invalid current state or counter capacity guard
+      description: state-conflict, ordering-active, ordered-replay-conflict or ordering-exhausted; stale version, active mode change, non-tail ordered replay or exhausted sequence/budget
       content:
         application/problem+json:
           schema: {$ref: "#/components/schemas/Problem"}
@@ -574,6 +601,10 @@ components:
           example: https://example.com/webhooks/orders
         description:
           type: string
+        ordered:
+          type: boolean
+          default: false
+          description: Serialize sender claims per endpoint; a retrying head blocks later delivery, not durable acceptance.
         max_attempts:
           type: integer
           minimum: 1
@@ -582,7 +613,7 @@ components:
 
     Endpoint:
       type: object
-      required: [id, url, description, enabled, max_attempts, created_at, revision]
+      required: [id, url, description, enabled, ordered, max_attempts, created_at, revision]
       properties:
         id:
           type: string
@@ -594,6 +625,9 @@ components:
           type: string
         enabled:
           type: boolean
+        ordered:
+          type: boolean
+          description: Ordered sender claim progression, not receiver processing order or exactly-once delivery.
         max_attempts:
           type: integer
           minimum: 1
@@ -675,10 +709,12 @@ components:
       anyOf:
         - required: [url]
         - required: [enabled]
+        - required: [ordered]
       properties:
         expected_revision: {type: integer, format: int32, minimum: 1, maximum: 2147483647}
         url: {type: string, format: uri, maxLength: 2048}
         enabled: {type: boolean}
+        ordered: {type: boolean, description: Changing mode requires no active event or lease.}
 
     EventSummary:
       type: object

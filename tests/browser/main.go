@@ -259,6 +259,20 @@ func run() (runErr error) {
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(fixtures)
 	})
+	// Loopback-only synthetic fixture: create a fresh, disabled backlog on demand
+	// so the ordering rejection test does not depend on earlier worker timing.
+	mux.HandleFunc("POST /__test/ordering-pending", func(w http.ResponseWriter, r *http.Request) {
+		ep, err := createEndpoint("Ordering backlog", false)
+		if err == nil {
+			_, err = s.InsertEvent(r.Context(), tenant, ep.ID, "ordering-fixture", []byte(`{}`), "")
+		}
+		if err != nil {
+			w.WriteHeader(500)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]string{"id": ep.ID.String()})
+	})
 	var shutdown sync.Once
 	mux.HandleFunc("POST /__test/shutdown", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(204); shutdown.Do(cancel) })
 	mux.Handle("/", router)

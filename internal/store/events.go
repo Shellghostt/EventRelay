@@ -41,6 +41,7 @@ type Event struct {
 	CycleStartedAt     time.Time
 	CycleFinishedAt    *time.Time
 	LastErrorTruncated bool
+	TraceParent        string `json:"-"`
 }
 
 const eventColumns = `
@@ -79,6 +80,9 @@ func (s *Store) InsertEvent(ctx context.Context, tenantID, endpointID uuid.UUID,
 	e, err := scanEvent(tx.QueryRow(ctx, `INSERT INTO events(tenant_id,endpoint_id,event_type,payload,idempotency_key,status,next_attempt_at,cycle_max_attempts)
 		SELECT $1::uuid,$2::uuid,$3,$4::jsonb,NULLIF($5,''),'pending',now(),p.max_attempts FROM endpoints p WHERE p.tenant_id=$1::uuid AND p.id=$2::uuid RETURNING `+eventColumns, tenantID.String(), endpointID.String(), eventType, string(payload), idempotencyKey))
 	if err != nil {
+		return Event{}, capacityError(err)
+	}
+	if err = recordCorrelation(ctx, tx, &e); err != nil {
 		return Event{}, err
 	}
 	if err = tx.Commit(ctx); err != nil {

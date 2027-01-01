@@ -155,6 +155,13 @@ jobs:
           EVENTRELAY_TEST_REDIS_CONTAINER: ${{ job.services.redis.id }}
         run: go test -race -count=1 -timeout 90s -run '^TestM5AdmissionAndTenantDeliveryAcrossRedisContainerRestart$' -v ./tests/integration
 
+      - name: Ordered admissions and progression across a physical Redis restart
+        env:
+          EVENTRELAY_TEST_REDIS_URL: redis://127.0.0.1:${{ job.services.redis.ports['6379'] }}/0
+          EVENTRELAY_TEST_DATABASE_URL: postgres://eventrelay:eventrelay@127.0.0.1:${{ job.services.postgres.ports['5432'] }}/eventrelay?sslmode=disable
+          EVENTRELAY_TEST_REDIS_CONTAINER: ${{ job.services.redis.id }}
+        run: go test -race -count=1 -timeout 90s -run '^TestM6OrderingAcrossRedisContainerRestart$' -v ./tests/integration
+
   lint:
     name: Lint
     runs-on: ubuntu-latest

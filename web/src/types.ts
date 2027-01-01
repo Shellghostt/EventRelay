@@ -9,6 +9,7 @@ export interface Endpoint {
   url: string;
   description: string;
   enabled: boolean;
+  ordered: boolean;
   max_attempts: number;
   revision: number;
   created_at: string;

@@ -12,7 +12,7 @@ const child = spawn("go", ["run", "./tests/browser"], {
   cwd: new URL("../../", import.meta.url),
   stdio: "inherit",
   windowsHide: true,
-  env: { ...process.env, GOTOOLCHAIN: "go1.26.11" },
+  env: { ...process.env, GOTOOLCHAIN: "go1.26.12" },
 });
 child.on("exit", (code) => {
   // Go exits only after its deferred worker, Redis and schema cleanup finishes.

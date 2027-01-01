@@ -30,6 +30,7 @@ type Deps struct {
 	Publisher ingest.Publisher
 	RedisPing func(context.Context) error
 	Limiter   ratelimit.Limiter
+	Tracing   *observability.Tracing
 }
 
 type server struct {
@@ -74,6 +75,7 @@ func NewRouter(d Deps) http.Handler {
 		Now:             time.Now,
 		Publisher:       d.Publisher,
 		Limiter:         d.Limiter,
+		Tracing:         d.Tracing,
 	}
 	r.Method(http.MethodPost, "/v1/endpoints/{id}/events", ingestHandler)
 

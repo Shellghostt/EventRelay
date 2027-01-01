@@ -183,6 +183,7 @@ paths:
         "404": {$ref: "openapi.yaml#/components/responses/NotFound"}
         "409": {$ref: "openapi.yaml#/components/responses/StateConflict"}
         "422": {$ref: "openapi.yaml#/components/responses/UnprocessableEntity"}
+        "429": {$ref: "openapi.yaml#/components/responses/CapacityExceeded"}
         "503": {$ref: "openapi.yaml#/components/responses/InspectionUnavailable"}
   /dashboard/api/endpoints:
     get:
@@ -222,7 +223,7 @@ paths:
         "503": {$ref: "openapi.yaml#/components/responses/InspectionUnavailable"}
     patch:
       operationId: updateDashboardEndpoint
-      summary: Correct URL/enabled at its expected revision
+      summary: Correct URL/enabled/ordered at its expected revision; mode changes require a drained endpoint
       security: [{browserSession: [], csrfNonce: []}]
       parameters:
         - $ref: "#/components/parameters/Origin"

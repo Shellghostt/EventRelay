@@ -8,14 +8,16 @@ import (
 	"time"
 
 	"github.com/redis/go-redis/v9"
+	"github.com/shellghostt/eventrelay/internal/observability"
 	"github.com/shellghostt/eventrelay/internal/store"
 )
 
 const Group = "eventrelay-v1"
 
 type Stream struct {
-	Client *redis.Client
-	Key    string
+	Client  *redis.Client
+	Key     string
+	Tracing *observability.Tracing
 }
 
 func Open(raw string) (*Stream, error) {
@@ -40,7 +42,14 @@ func (s *Stream) Ensure(ctx context.Context) error {
 	return err
 }
 func (s *Stream) Publish(ctx context.Context, d store.Dispatch) error {
-	return s.Client.XAdd(ctx, &redis.XAddArgs{Stream: s.Key, MaxLen: 10000, Approx: true, Values: map[string]any{"tenant_id": d.TenantID.String(), "event_id": d.EventID.String()}}).Err()
+	ctx, span := s.Tracing.StartPublish(ctx, d.TraceParent, d.EventID.String())
+	err := s.Client.XAdd(ctx, &redis.XAddArgs{Stream: s.Key, MaxLen: 10000, Approx: true, Values: map[string]any{"tenant_id": d.TenantID.String(), "event_id": d.EventID.String()}}).Err()
+	result := "published"
+	if err != nil {
+		result = "publish_failed"
+	}
+	span.End(result, 0, err == nil)
+	return err
 }
 func (s *Stream) Read(ctx context.Context, consumer string) ([]redis.XMessage, error) {
 	streams, err := s.Client.XReadGroup(ctx, &redis.XReadGroupArgs{Group: Group, Consumer: consumer, Streams: []string{s.Key, ">"}, Count: 1, Block: time.Second}).Result()

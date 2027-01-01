@@ -1,6 +1,8 @@
 # EventRelay Architecture
 
-**Status: M1–M4 merged and verified locally/in CI.** M4 adds inspection, endpoint recovery,
+**Status: M1–M5 merged; M6 is in progress.** M6 retention and capacity branch CI passed;
+optional event tracing is implemented with [local validation](testing/m6-tracing.md).
+Ordered sender progression is implemented; full M6 production qualification remains open. M4 adds inspection, endpoint recovery,
 replay and an embedded dashboard on the published `feat/m4-implementation` branch. All seven CI jobs
 pass, including frontend audit/browser checks and physical Redis restart recovery; see the
 [validation record](testing/m4-inspection-replay-dashboard.md).
@@ -9,7 +11,18 @@ and accepted [ADR 0006](adr/0006-m4-replay-and-inspection.md).
 M5 implements tenant keys, scoped bearer/browser principals, atomic admission receipts, tenant limits
 and two-generation signing-secret rotation under [requirements](phases/M5.md) and accepted
 [ADR 0007](adr/0007-m5-tenancy-keys-limits-and-rotation.md). See the
-[local validation](testing/m5-tenancy-admission-rotation.md); the branch is published and final M5 CI remains pending.
+[validation](testing/m5-tenancy-admission-rotation.md); M5 merged at `6302d1a` with successful main CI.
+
+M6 [retention](guides/delivered-retention.md) removes bounded pages of eligible delivered
+history. [Capacity](guides/admission-capacity.md) uses a shared PostgreSQL count/byte
+ledger plus process-wide body reservations. [Tracing](guides/event-tracing.md) persists
+only normalized local correlation in a private event-owned table. Redis messages
+still carry tenant/event IDs; a successful worker claim reads the database correlation.
+The SDK/exporter is independent of readiness/delivery, with finite queues/deadlines
+and an export-side resource allowlist. No destination trace headers are injected.
+Opt-in [ordered sending](guides/ordered-delivery.md) uses immutable sequence identity,
+head-only dispatch/claims and drained endpoint-mode changes. Retry/recovery keeps
+the head; replay is restricted to the latest sequenced admission while enabled.
 
 ## Context
 

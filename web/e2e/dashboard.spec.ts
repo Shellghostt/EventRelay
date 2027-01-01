@@ -98,6 +98,47 @@ test("endpoint inspection, zero statistics and guarded re-enable", async ({
   expect(axe.violations).toEqual([]);
 });
 
+test("ordering mode is visible and requires a drained endpoint", async ({
+  page,
+}) => {
+  await login(page);
+  const ids = await fixture(page);
+  await page.goto(`/dashboard/#/endpoints/${ids.empty_endpoint}`);
+  await page.getByRole("button", { name: "Edit destination" }).click();
+  await page
+    .getByRole("checkbox", { name: "Ordered sender progression" })
+    .check();
+  await expect(
+    page.getByText("Receiver processing order is not guaranteed.", {
+      exact: false,
+    }),
+  ).toBeVisible();
+  await page.getByRole("button", { name: "Save endpoint" }).click();
+  await expect(
+    page.getByRole("status").filter({ hasText: "Endpoint updated" }),
+  ).toBeVisible();
+  await expect(page.getByText("Ordered", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Edit destination" }).click();
+  await page
+    .getByRole("checkbox", { name: "Ordered sender progression" })
+    .uncheck();
+  await page.getByRole("button", { name: "Save endpoint" }).click();
+  await expect(
+    page.getByRole("status").filter({ hasText: "Endpoint updated" }),
+  ).toBeVisible();
+  await expect(page.getByText("Unordered", { exact: true })).toBeVisible();
+  const pending = await page.request.post("/__test/ordering-pending");
+  expect(pending.ok()).toBe(true);
+  const busy = (await pending.json()) as { id: string };
+  await page.goto(`/dashboard/#/endpoints/${busy.id}`);
+  await page.getByRole("button", { name: "Edit destination" }).click();
+  await page
+    .getByRole("checkbox", { name: "Ordered sender progression" })
+    .check();
+  await page.getByRole("button", { name: "Save endpoint" }).click();
+  await expect(page.getByRole("alert")).toContainText("Drain pending work");
+});
+
 test("attempt and cycle pages, retained replay history and duplicate-effect warning", async ({
   page,
 }) => {
