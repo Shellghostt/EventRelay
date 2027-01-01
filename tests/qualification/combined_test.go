@@ -279,28 +279,29 @@ func (f *fixture) sample(t *testing.T) {
 }
 
 type result struct {
-	Kind                string        `json:"kind"`
-	Phase               string        `json:"phase"`
-	DurationSeconds     float64       `json:"duration_seconds"`
-	Offered             int           `json:"offered"`
-	DriverDropped       int64         `json:"driver_dropped"`
-	Accepted            int64         `json:"accepted_202"`
-	Rejected            int64         `json:"rejected_429"`
-	DurableRejected     int64         `json:"durable_capacity_rejected"`
-	HTTPStatuses        map[int]int64 `json:"http_statuses"`
-	Errors              int64         `json:"http_errors"`
-	InvalidRetryAfter   int64         `json:"invalid_retry_after"`
-	Durable             int64         `json:"durable"`
-	Delivered           int64         `json:"delivered"`
-	Attempts            int64         `json:"attempts"`
-	ReceiverCalls       int64         `json:"receiver_calls"`
-	DeliveredAtOfferEnd int64         `json:"delivered_at_offer_end"`
-	DrainSeconds        float64       `json:"drain_seconds"`
-	Pending             int64         `json:"pending"`
-	AcceptedPerSecond   float64       `json:"accepted_per_second"`
-	IngestP99MS         int           `json:"accepted_ingest_p99_ms_bucket"`
-	SchedulerP99MS      int           `json:"scheduler_p99_ms_bucket"`
-	FirstAttemptP99MS   float64       `json:"first_attempt_p99_ms"`
+	Kind                 string        `json:"kind"`
+	Phase                string        `json:"phase"`
+	DurationSeconds      float64       `json:"duration_seconds"`
+	Offered              int           `json:"offered"`
+	DriverDropped        int64         `json:"driver_dropped"`
+	Accepted             int64         `json:"accepted_202"`
+	Rejected             int64         `json:"rejected_429"`
+	DurableRejected      int64         `json:"durable_capacity_rejected"`
+	HTTPStatuses         map[int]int64 `json:"http_statuses"`
+	Errors               int64         `json:"http_errors"`
+	InvalidRetryAfter    int64         `json:"invalid_retry_after"`
+	Durable              int64         `json:"durable"`
+	Delivered            int64         `json:"delivered"`
+	Attempts             int64         `json:"attempts"`
+	ReceiverCalls        int64         `json:"receiver_calls"`
+	DeliveredAtOfferEnd  int64         `json:"delivered_at_offer_end"`
+	DrainSeconds         float64       `json:"drain_seconds"`
+	Pending              int64         `json:"pending"`
+	AcceptedPerSecond    float64       `json:"accepted_per_second"`
+	IngestP99MS          int           `json:"accepted_ingest_p99_ms_bucket"`
+	SchedulerP99MS       int           `json:"scheduler_p99_ms_bucket"`
+	FirstAttemptP99MS    float64       `json:"first_attempt_p99_ms"`
+	FirstAttemptObserved int64         `json:"first_attempt_observed_events"`
 }
 
 func (f *fixture) run(t *testing.T, name string, rate int, duration time.Duration) result {
@@ -413,7 +414,9 @@ func (f *fixture) run(t *testing.T, name string, rate int, duration time.Duratio
 	if err := f.h.SQL.QueryRow(t.Context(), `SELECT count(*),count(*) FILTER(WHERE status='delivered'),(SELECT count(*) FROM delivery_attempts a JOIN events ae ON ae.id=a.event_id WHERE ae.event_type=$1) FROM events WHERE event_type=$1`, name).Scan(&r.Durable, &r.Delivered, &r.Attempts); err != nil {
 		t.Fatal(err)
 	}
-	if err := f.h.SQL.QueryRow(t.Context(), `SELECT COALESCE(percentile_cont(0.99) WITHIN GROUP(ORDER BY extract(epoch FROM (a.started_at-e.received_at))*1000),0) FROM events e JOIN delivery_attempts a ON a.event_id=e.id AND a.attempt_no=1 WHERE e.event_type=$1`, name).Scan(&r.FirstAttemptP99MS); err != nil {
+	// The percentile covers observed first attempts only. Explicit coverage
+	// prevents a partial drain from hiding never-attempted accepted work.
+	if err := f.h.SQL.QueryRow(t.Context(), `SELECT count(*),COALESCE(percentile_cont(0.99) WITHIN GROUP(ORDER BY extract(epoch FROM (a.started_at-e.received_at))*1000),0) FROM events e JOIN delivery_attempts a ON a.event_id=e.id AND a.attempt_no=1 WHERE e.event_type=$1`, name).Scan(&r.FirstAttemptObserved, &r.FirstAttemptP99MS); err != nil {
 		t.Fatal(err)
 	}
 	f.evidence.write(r)
@@ -493,7 +496,7 @@ func TestM6PlanIngestTarget(t *testing.T) {
 	// response time, rather than rounding 1999.x up to the 2000/s target.
 	r := f.run(t, "plan-ingest-target", 2040, duration)
 	// Smoke deliberately validates measurement/reconciliation, not release speed.
-	if full && (r.AcceptedPerSecond < 2000 || r.Accepted != int64(r.Offered) || r.DriverDropped != 0 || r.Rejected != 0 || r.IngestP99MS >= 50) {
+	if full && (r.AcceptedPerSecond < 2000 || r.Accepted != int64(r.Offered) || r.DriverDropped != 0 || r.Rejected != 0 || r.IngestP99MS >= 50 || r.SchedulerP99MS >= 50) {
 		t.Errorf("PLAN 14 ingest target failed: 2000 accepted/s for 300s, p99 <50ms required: %+v", r)
 	}
 }
