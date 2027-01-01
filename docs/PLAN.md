@@ -177,11 +177,11 @@ Inspection and manual replay APIs belong to M4. No dashboard, no rate limits, no
 ### v1.0 — public release (M4–M6)
 
 Adds dashboard, API keys and tenant isolation, idempotency keys, rate limits, replay UI, tracing, load test
-report, deployment documentation.
+report, opt-in per-endpoint ordered sender progression and deployment documentation.
 
 ### Post-1.0 — explicitly deferred
 
-Event ordering per endpoint (M6 stretch, behind a flag), payload transforms, batch ingestion, S3 archival,
+Payload transforms, batch ingestion, S3 archival,
 OpenTelemetry collector deployment guidance, MySQL support.
 
 > Anything not in v0.1 or v1.0 is **not** in the backlog and must not appear in the README roadmap.
@@ -578,6 +578,12 @@ This supersedes the old unused event-column/index sketch; see ADR 0007 and the t
 `N` is `delivered` or `dead_lettered`. This introduces head-of-line blocking — document it. Ordering is not
 global, not per tenant, and not available for events that have been replayed out of sequence.
 
+Implemented under [ADR 0014](adr/0014-m6-ordered-sender-progression.md): positive
+monotonic sequence identities, drained mode changes, latest-sequenced-tail replay
+and old-runtime guards. This is sender claim progression, not receiver processing
+order. See [ordering operations](guides/ordered-delivery.md) and
+[local validation](testing/m6-ordering.md). The original unordered load gate is unchanged.
+
 ### 9.7 Rate limiting (M5)
 
 Redis-time token bucket per tenant: `ingest_rate` (default 500/s, burst 1000). Delivery concurrency
@@ -795,7 +801,9 @@ ER-032 durable count/byte and local buffer guards follow [accepted ADR 0011](adr
 and the [capacity guide](guides/admission-capacity.md). Follow [M6 requirements](phases/M6.md)
 for remaining gates. ER-031 tracing follows accepted [ADR 0012](adr/0012-m6-bounded-tracing.md),
 [0013](adr/0013-m6-sdk-resource-export-boundary.md) and the [tracing guide](guides/event-tracing.md).
-Ordering choices in [ADR 0009](adr/0009-m6-production-contract.md) remain proposed.
+ER-033 ordering follows accepted [ADR 0014](adr/0014-m6-ordered-sender-progression.md)
+and its [usage/upgrade guide](guides/ordered-delivery.md). The remaining sustained
+qualification and deployment gates stay open.
 M6 is not complete and no release is authorized.
 
 **Deliverable:** load test report with real numbers, OpenTelemetry traces, backpressure handling, ordering
@@ -806,7 +814,7 @@ option, deployment guide, retention job, v1.0.0 tag.
 - [ ] `tests/load` report committed under `docs/benchmarks/` with hardware described
 - [ ] Traces span ingest → publish → attempt with the same `event_id`
 - [ ] Sustained ingest above capacity produces `429`, not OOM
-- [ ] Ordered endpoint delivers strictly in sequence, documented with its latency cost
+- [x] Ordered endpoint serializes sender claim progression; controlled head-of-line cost is documented (ADR 0014; no receiver-order guarantee)
 - [ ] Deployment guide tested on a clean VM
 - [ ] `CHANGELOG.md` has v1.0.0 and every feature is marked complete in the README roadmap
 
@@ -985,6 +993,8 @@ events, how to restore from backup.
 2. How does replay preserve lifetime attempt history while resetting its scheduling budget? *Resolved by
    accepted ADR 0006 and migration 0004: integer lifetime numbering, frozen delivery cycles and a fenced cutover.*
 3. Is per-endpoint ordered delivery worth the head-of-line blocking in v1.0, or should it stay post-1.0?
+   *Resolved by accepted ADR 0014: opt-in sender claim progression is a required M6
+   capability, with its head-of-line cost documented separately from the unchanged load gate.*
 
 ---
 

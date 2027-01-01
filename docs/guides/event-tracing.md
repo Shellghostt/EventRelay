@@ -88,6 +88,10 @@ final changed summary at shutdown. No backend error/body/URL is logged.
 
 ## Upgrade and rollback
 
+The current branch also includes ordering migration 0009; apply all pending
+migrations and follow [ordering cutover](ordered-delivery.md#upgrade-and-rollback).
+0008 alone is no longer the exact startup schema for this branch.
+
 Stop/drain all API/workers, back up and apply pending migrations through
 `0008_m6_trace_correlation.sql` before starting matching binaries. Earlier
 [capacity migration requirements](admission-capacity.md#upgrade-and-rollback)

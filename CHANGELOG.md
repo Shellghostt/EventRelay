@@ -9,6 +9,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Added
 
+- M6 optional ordered sender progression (ER-033): monotonic endpoint admission
+  sequences, head-only claims/publication, drained revision-guarded mode changes,
+  tail replay, ordered old-runtime guards and dashboard controls under
+  [ADR 0014](docs/adr/0014-m6-ordered-sender-progression.md). Migration 0009 refuses
+  legacy unimplemented ordered flags instead of inventing order. Delivery remains
+  at least once; receiver processing order is not guaranteed.
+
 - M6 opt-in OpenTelemetry/OTLP HTTP tracing (ER-031): private durable correlation,
   cross-process publication/attempt IDs, finite nonblocking export queues and
   deadlines, sampled-parent continuity, explicit loss counters/logs and export-side

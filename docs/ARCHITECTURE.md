@@ -2,7 +2,7 @@
 
 **Status: M1–M5 merged; M6 is in progress.** M6 retention and capacity branch CI passed;
 optional event tracing is implemented with [local validation](testing/m6-tracing.md).
-Ordering and full M6 production qualification remain open. M4 adds inspection, endpoint recovery,
+Ordered sender progression is implemented; full M6 production qualification remains open. M4 adds inspection, endpoint recovery,
 replay and an embedded dashboard on the published `feat/m4-implementation` branch. All seven CI jobs
 pass, including frontend audit/browser checks and physical Redis restart recovery; see the
 [validation record](testing/m4-inspection-replay-dashboard.md).
@@ -20,6 +20,9 @@ only normalized local correlation in a private event-owned table. Redis messages
 still carry tenant/event IDs; a successful worker claim reads the database correlation.
 The SDK/exporter is independent of readiness/delivery, with finite queues/deadlines
 and an export-side resource allowlist. No destination trace headers are injected.
+Opt-in [ordered sending](guides/ordered-delivery.md) uses immutable sequence identity,
+head-only dispatch/claims and drained endpoint-mode changes. Retry/recovery keeps
+the head; replay is restricted to the latest sequenced admission while enabled.
 
 ## Context
 
