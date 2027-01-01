@@ -455,7 +455,10 @@ func TestM6CombinedSustained(t *testing.T) {
 	outage := f.run(t, "combined-exporter-down", 170, duration)
 	f.exporterDown.Store(false)
 	for _, r := range []result{healthy, outage} {
-		if r.Rejected != 0 || r.DriverDropped != 0 || r.IngestP99MS >= 50 || r.FirstAttemptP99MS >= 250 {
+		if r.Rejected != 0 || r.DriverDropped != 0 {
+			t.Errorf("healthy admission dropped/rejected requests: %+v", r)
+		}
+		if full && (r.IngestP99MS >= 50 || r.FirstAttemptP99MS >= 250) {
 			t.Errorf("healthy delivery-envelope target missed: %+v", r)
 		}
 	}
