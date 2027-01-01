@@ -411,7 +411,9 @@ func (f *fixture) run(t *testing.T, name string, rate int, duration time.Duratio
 	r.ReceiverCalls = f.calls.Load() - callsBefore
 	r.DeliveredAtOfferEnd = deliveredAtOfferEnd
 	r.DrainSeconds = time.Since(drainStart).Seconds()
-	if err := f.h.SQL.QueryRow(t.Context(), `SELECT count(*),count(*) FILTER(WHERE status='delivered'),(SELECT count(*) FROM delivery_attempts a JOIN events ae ON ae.id=a.event_id WHERE ae.event_type=$1) FROM events WHERE event_type=$1`, name).Scan(&r.Durable, &r.Delivered, &r.Attempts); err != nil {
+	// Refresh active work in the same statement snapshot as durable/completed
+	// counts. The final drain poll can otherwise differ while workers finish.
+	if err := f.h.SQL.QueryRow(t.Context(), `SELECT count(*),count(*) FILTER(WHERE status='delivered'),(SELECT count(*) FROM delivery_attempts a JOIN events ae ON ae.id=a.event_id WHERE ae.event_type=$1),count(*) FILTER(WHERE status IN ('pending','in_flight')) FROM events WHERE event_type=$1`, name).Scan(&r.Durable, &r.Delivered, &r.Attempts, &r.Pending); err != nil {
 		t.Fatal(err)
 	}
 	// The percentile covers observed first attempts only. Explicit coverage
