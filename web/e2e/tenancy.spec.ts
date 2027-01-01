@@ -12,7 +12,7 @@ test("tenant key binds browser views and revocation ends the session", async ({
   await expect(page.getByTestId("tenant-scope")).toHaveText("M5 tenant");
   await expect(page.getByText("Tenant-only endpoint")).toBeVisible();
   await expect(page.getByText("Billing hooks")).toHaveCount(0);
-  await page.screenshot({ path: "../docs/images/dashboard-m5.png" });
+  await page.screenshot({ path: "../docs/images/dashboard-m6.png" });
   const foreign = await page.request.get(
     `/dashboard/api/events/${fixture.delivered}`,
   );

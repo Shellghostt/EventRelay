@@ -375,6 +375,7 @@ function Overview({ unauthorized }: { unauthorized: () => void }) {
                   <p className="url">{endpoint.url}</p>
                   <div className="card-meta">
                     <span>{endpoint.max_attempts} attempts / cycle</span>
+                    <span>{endpoint.ordered ? "Ordered" : "Unordered"}</span>
                     <span>Inspect →</span>
                   </div>
                 </a>
@@ -576,6 +577,7 @@ function EndpointView({
   const [editing, setEditing] = useState(false);
   const [url, setURL] = useState("");
   const [enabled, setEnabled] = useState(true);
+  const [ordered, setOrdered] = useState(false);
   const [revision, setRevision] = useState(0);
   const [pending, setPending] = useState(false);
   const [message, setMessage] = useState("");
@@ -589,7 +591,7 @@ function EndpointView({
       await request(`/endpoints/${encodeURIComponent(id)}`, {
         method: "PATCH",
         csrf: session.csrf_nonce,
-        body: { expected_revision: revision, url, enabled },
+        body: { expected_revision: revision, url, enabled, ordered },
       });
       setEditing(false);
       setFailed(false);
@@ -651,6 +653,10 @@ function EndpointView({
                 <dt>Created</dt>
                 <dd>{date(endpoint.data.created_at)}</dd>
               </div>
+              <div>
+                <dt>Sender progression</dt>
+                <dd>{endpoint.data.ordered ? "Ordered" : "Unordered"}</dd>
+              </div>
             </dl>
             {editing ? (
               <form
@@ -676,6 +682,19 @@ function EndpointView({
                   />{" "}
                   Enabled
                 </label>
+                <label className="checkbox">
+                  <input
+                    type="checkbox"
+                    checked={ordered}
+                    onChange={(event) => setOrdered(event.target.checked)}
+                  />{" "}
+                  Ordered sender progression
+                </label>
+                <p className="fine">
+                  Changing ordering requires a drained endpoint. A retrying head
+                  blocks later events. Receiver processing order is not
+                  guaranteed.
+                </p>
                 <div className="actions">
                   <button type="submit" disabled={pending}>
                     Save endpoint
@@ -697,6 +716,7 @@ function EndpointView({
                 onClick={() => {
                   setURL(endpoint.data?.url ?? "");
                   setEnabled(endpoint.data?.enabled ?? true);
+                  setOrdered(endpoint.data?.ordered ?? false);
                   setRevision(endpoint.data?.revision ?? 0);
                   setEditing(true);
                 }}
