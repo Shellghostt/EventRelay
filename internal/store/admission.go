@@ -14,7 +14,7 @@ import (
 var ErrIdempotencyConflict = errors.New("idempotency key refers to a different request")
 
 func (s *Store) beginAdmission(ctx context.Context) (pgx.Tx, error) {
-	return s.pool.BeginTx(ctx, pgx.TxOptions{BeginQuery: `BEGIN; SELECT set_config('eventrelay.api_schema_version','5',true)`})
+	return s.pool.BeginTx(ctx, pgx.TxOptions{BeginQuery: `BEGIN; SELECT set_config('eventrelay.api_schema_version','5',true),set_config('eventrelay.ordering_schema_version','9',true)`})
 }
 
 // AcceptEvent serializes a receipt before quota admission and publishes nothing.
@@ -25,7 +25,13 @@ func (s *Store) AcceptEvent(ctx context.Context, tenant, endpoint uuid.UUID, eve
 	}
 	defer func() { _ = tx.Rollback(context.Background()) }()
 	var budget int16
-	err = tx.QueryRow(ctx, `SELECT p.max_attempts FROM endpoints p JOIN tenants t ON t.id=p.tenant_id WHERE p.tenant_id=$1::uuid AND p.id=$2::uuid AND p.enabled AND t.enabled FOR SHARE OF p`, tenant.String(), endpoint.String()).Scan(&budget)
+	err = tx.QueryRow(ctx, `WITH ordered_endpoint AS MATERIALIZED (
+		SELECT p.max_attempts FROM endpoints p JOIN tenants t ON t.id=p.tenant_id
+		WHERE p.tenant_id=$1::uuid AND p.id=$2::uuid AND p.enabled AND t.enabled AND p.ordered FOR UPDATE OF p
+	), unordered_endpoint AS MATERIALIZED (
+		SELECT p.max_attempts FROM endpoints p JOIN tenants t ON t.id=p.tenant_id
+		WHERE p.tenant_id=$1::uuid AND p.id=$2::uuid AND p.enabled AND t.enabled AND NOT p.ordered FOR SHARE OF p
+	) SELECT max_attempts FROM ordered_endpoint UNION ALL SELECT max_attempts FROM unordered_endpoint`, tenant.String(), endpoint.String()).Scan(&budget)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Event{}, false, ErrNotFound
 	}

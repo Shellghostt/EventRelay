@@ -15,5 +15,5 @@ func capacityError(err error) error {
 	if errors.As(err, &pgErr) && pgErr.Code == "P6001" {
 		return ErrCapacityExceeded
 	}
-	return err
+	return orderingError(err)
 }

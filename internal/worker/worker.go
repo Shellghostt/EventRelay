@@ -180,7 +180,25 @@ func (w *Worker) consume(ctx context.Context, id string) {
 				log.Warn("attempt completion not committed; lease recovery will retry", "event_id", event)
 				continue
 			}
+			if lease.Endpoint.Ordered {
+				w.wakeOrderedHead(ctx, lease.Event.TenantID, lease.Event.EndpointID)
+			}
 			log.Info("delivery attempt", "event_id", event, "attempt", lease.Event.AttemptCount, "outcome", result.Outcome, "status_code", result.Status, "duration_ms", result.Duration.Milliseconds())
+		}
+	}
+}
+
+func (w *Worker) wakeOrderedHead(ctx context.Context, tenant, endpoint uuid.UUID) {
+	ctx, cancel := context.WithTimeout(ctx, time.Second)
+	defer cancel()
+	due, err := w.Store.DueEndpoint(ctx, tenant, endpoint, w.SweepInterval)
+	if err != nil {
+		w.logger().Warn("ordered head wake deferred to sweep")
+		return
+	}
+	for _, d := range due {
+		if err := w.Stream.Publish(ctx, d); err != nil {
+			w.logger().Warn("ordered head publication deferred to sweep")
 		}
 	}
 }

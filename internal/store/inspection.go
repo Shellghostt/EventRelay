@@ -237,12 +237,13 @@ type EndpointPatch struct {
 	ExpectedRevision int32
 	URL              *string
 	Enabled          *bool
+	Ordered          *bool
 }
 
 func (s *Store) UpdateEndpoint(ctx context.Context, tenant, id uuid.UUID, p EndpointPatch) (Endpoint, error) {
 	ctx, cancel := context.WithTimeout(ctx, InspectionTimeout)
 	defer cancel()
-	tx, err := s.pool.Begin(ctx)
+	tx, err := s.beginAdmission(ctx)
 	if err != nil {
 		return Endpoint{}, err
 	}
@@ -251,7 +252,7 @@ func (s *Store) UpdateEndpoint(ctx context.Context, tenant, id uuid.UUID, p Endp
 	if err != nil {
 		return Endpoint{}, err
 	}
-	if e.Revision != p.ExpectedRevision || e.Revision == math.MaxInt32 || (p.URL == nil && p.Enabled == nil) {
+	if e.Revision != p.ExpectedRevision || e.Revision == math.MaxInt32 || (p.URL == nil && p.Enabled == nil && p.Ordered == nil) {
 		return Endpoint{}, ErrConflict
 	}
 	if p.URL != nil {
@@ -260,10 +261,13 @@ func (s *Store) UpdateEndpoint(ctx context.Context, tenant, id uuid.UUID, p Endp
 	if p.Enabled != nil {
 		e.Enabled = *p.Enabled
 	}
-	e, err = scanEndpoint(tx.QueryRow(ctx, `UPDATE endpoints SET url=$3,enabled=$4,revision=revision+1,updated_at=clock_timestamp()
-		WHERE tenant_id=$1::uuid AND id=$2::uuid RETURNING `+endpointColumns, tenant.String(), id.String(), e.URL, e.Enabled))
+	if p.Ordered != nil {
+		e.Ordered = *p.Ordered
+	}
+	e, err = scanEndpoint(tx.QueryRow(ctx, `UPDATE endpoints SET url=$3,enabled=$4,ordered=$5,revision=revision+1,updated_at=clock_timestamp()
+		WHERE tenant_id=$1::uuid AND id=$2::uuid RETURNING `+endpointColumns, tenant.String(), id.String(), e.URL, e.Enabled, e.Ordered))
 	if err != nil {
-		return Endpoint{}, err
+		return Endpoint{}, orderingError(err)
 	}
 	return e, tx.Commit(ctx)
 }

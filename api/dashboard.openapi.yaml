@@ -223,7 +223,7 @@ paths:
         "503": {$ref: "openapi.yaml#/components/responses/InspectionUnavailable"}
     patch:
       operationId: updateDashboardEndpoint
-      summary: Correct URL/enabled at its expected revision
+      summary: Correct URL/enabled/ordered at its expected revision; mode changes require a drained endpoint
       security: [{browserSession: [], csrfNonce: []}]
       parameters:
         - $ref: "#/components/parameters/Origin"

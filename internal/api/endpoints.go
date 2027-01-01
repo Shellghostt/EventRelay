@@ -23,6 +23,7 @@ type createEndpointRequest struct {
 	URL         string `json:"url"`
 	Description string `json:"description"`
 	MaxAttempts *int16 `json:"max_attempts"`
+	Ordered     bool   `json:"ordered"`
 }
 
 type endpointResponse struct {
@@ -30,6 +31,7 @@ type endpointResponse struct {
 	URL            string    `json:"url"`
 	Description    string    `json:"description"`
 	Enabled        bool      `json:"enabled"`
+	Ordered        bool      `json:"ordered"`
 	MaxAttempts    int16     `json:"max_attempts"`
 	CreatedAt      time.Time `json:"created_at"`
 	Revision       int32     `json:"revision"`
@@ -43,6 +45,7 @@ func toEndpointResponse(e store.Endpoint, includeSecrets bool) endpointResponse 
 		URL:         e.URL,
 		Description: e.Description,
 		Enabled:     e.Enabled,
+		Ordered:     e.Ordered,
 		MaxAttempts: e.MaxAttempts,
 		CreatedAt:   e.CreatedAt,
 		Revision:    e.Revision,
@@ -100,6 +103,7 @@ func (s *server) createEndpoint(w http.ResponseWriter, r *http.Request) {
 		IngestSecret:   ingestSecret,
 		DeliverySecret: deliverySecret,
 		MaxAttempts:    maxAttempts,
+		Ordered:        req.Ordered,
 	})
 	if err != nil {
 		// PostgreSQL errors may contain a failing row with signing secrets.

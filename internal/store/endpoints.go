@@ -43,6 +43,7 @@ type CreateEndpointInput struct {
 	IngestSecret   []byte
 	DeliverySecret []byte
 	MaxAttempts    int16
+	Ordered        bool
 }
 
 const endpointColumns = `
@@ -52,13 +53,24 @@ const endpointColumns = `
 // CreateEndpoint inserts an endpoint and returns it, secrets included.
 func (s *Store) CreateEndpoint(ctx context.Context, in CreateEndpointInput) (Endpoint, error) {
 	const q = `
-		INSERT INTO endpoints (tenant_id, url, description, ingest_secret, delivery_secret, max_attempts)
-		VALUES ($1::uuid, $2, $3, $4, $5, $6)
+		INSERT INTO endpoints (tenant_id, url, description, ingest_secret, delivery_secret, max_attempts, ordered)
+		VALUES ($1::uuid, $2, $3, $4, $5, $6, $7)
 		RETURNING ` + endpointColumns
 
 	var out Endpoint
-	row := s.pool.QueryRow(ctx, q,
-		in.TenantID.String(), in.URL, in.Description, in.IngestSecret, in.DeliverySecret, in.MaxAttempts)
+	var row pgx.Row
+	var tx pgx.Tx
+	if in.Ordered {
+		var err error
+		tx, err = s.beginAdmission(ctx)
+		if err != nil {
+			return Endpoint{}, err
+		}
+		defer func() { _ = tx.Rollback(context.Background()) }()
+		row = tx.QueryRow(ctx, q, in.TenantID.String(), in.URL, in.Description, in.IngestSecret, in.DeliverySecret, in.MaxAttempts, in.Ordered)
+	} else {
+		row = s.pool.QueryRow(ctx, q, in.TenantID.String(), in.URL, in.Description, in.IngestSecret, in.DeliverySecret, in.MaxAttempts, in.Ordered)
+	}
 
 	err := row.Scan(
 		&out.ID, &out.TenantID, &out.URL, &out.Description, &out.Enabled,
@@ -66,6 +78,11 @@ func (s *Store) CreateEndpoint(ctx context.Context, in CreateEndpointInput) (End
 	)
 	if err != nil {
 		return Endpoint{}, fmt.Errorf("insert endpoint: %w", err)
+	}
+	if tx != nil {
+		if err := tx.Commit(ctx); err != nil {
+			return Endpoint{}, err
+		}
 	}
 
 	out.IngestSecret = in.IngestSecret

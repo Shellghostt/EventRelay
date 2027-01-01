@@ -236,6 +236,12 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		var limited *rateLimited
 		switch {
+		case errors.Is(err, store.ErrSequenceExhausted):
+			h.reject(w, 409, "ordering-exhausted", "Sequence exhausted", "The endpoint sequence has no remaining capacity.")
+			return
+		case errors.Is(err, store.ErrOrderingBusy):
+			h.reject(w, 409, "ordering-active", "Ordering mode conflict", "The endpoint ordering mode changed. Retry the same admission key.")
+			return
 		case errors.Is(err, store.ErrCapacityExceeded):
 			observability.CapacityRejected.WithLabelValues("durable").Inc()
 			w.Header().Set("Retry-After", "1")
