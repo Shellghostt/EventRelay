@@ -9,6 +9,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Added
 
+- Opt-in M6 combined-load/resource qualification harness and owned-fixture runner,
+  preserving the original load gate. The first full measured baseline fails its
+  latency and five-minute ingest targets; see the
+  [report](docs/testing/m6-load-qualification.md). M6 qualification remains open.
+
 - M6 optional ordered sender progression (ER-033): monotonic endpoint admission
   sequences, head-only claims/publication, drained revision-guarded mode changes,
   tail replay, ordered old-runtime guards and dashboard controls under

@@ -804,6 +804,10 @@ for remaining gates. ER-031 tracing follows accepted [ADR 0012](adr/0012-m6-boun
 ER-033 ordering follows accepted [ADR 0014](adr/0014-m6-ordered-sender-progression.md)
 and its [usage/upgrade guide](guides/ordered-delivery.md). The remaining sustained
 qualification and deployment gates stay open.
+ER-034's [combined-load/resource baseline](testing/m6-load-qualification.md)
+now records failed latency and five-minute ingest targets under
+[ADR 0015](adr/0015-m6-load-qualification-method.md). Keep those failures visible
+and the existing budgets unchanged while profiling the bottleneck.
 M6 is not complete and no release is authorized.
 
 **Deliverable:** load test report with real numbers, OpenTelemetry traces, backpressure handling, ordering

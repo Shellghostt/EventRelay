@@ -10,6 +10,8 @@
 independently scaled HTTP workers. Delivery is at least once: destinations must deduplicate by event ID.
 Retries follow the documented backoff schedule with jitter and `Retry-After`, and dead letters carry a
 stable terminal reason ([ADR 0005](docs/adr/0005-m3-retry-policy.md)).
+M6 [combined-load qualification](docs/testing/m6-load-qualification.md) currently
+fails its latency/ingest targets; production qualification remains open.
 M4 inspection, endpoint recovery, guarded replay and the React dashboard are implemented and verified
 locally on the published `feat/m4-implementation` branch. The frontend audit now passes after the
 Picomatch advisory was withdrawn, and physical Redis restart recovery passes under the Windows race
