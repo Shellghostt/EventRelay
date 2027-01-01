@@ -204,6 +204,9 @@ delivered snapshots; all accepted events finish in every short phase. The runner
 retains raw logs, returns nonzero for performance failures, and cleans up its exact
 owned containers/anonymous volumes/network on both success and failure. Final
 label inventories show no remaining task fixtures. Existing project data is unused.
+The runner also records container ownership before starting it. An injected missing
+entrypoint verifies that a created-but-unstartable container remains tracked for
+cleanup; a normal start/exit and both ownership-verified removals pass separately.
 
 Local default native `go test -race -count=1 ./...`, vet and full-repository lint
 pass (0 lint issues); real-service/opt-in tests skip in that default invocation.

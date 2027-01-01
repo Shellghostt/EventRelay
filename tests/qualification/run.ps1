@@ -27,9 +27,12 @@ function Invoke-Docker {
 
 function Start-OwnedContainer {
     param([string[]]$Arguments)
-    $id = Invoke-Docker -Arguments (@('run', '-d', '--label', "codex.task=$runId", '--network', $networkId, '--cpuset-cpus=0-3') + $Arguments)
+    # Record ownership before start: Docker can create a container successfully
+    # and then reject its entrypoint or runtime configuration when starting it.
+    $id = Invoke-Docker -Arguments (@('create', '--label', "codex.task=$runId", '--network', $networkId, '--cpuset-cpus=0-3') + $Arguments)
     if ($id -notmatch '^[a-f0-9]{64}$') { throw 'Docker returned an invalid container ID.' }
     $ownedIds.Add($id)
+    $null = Invoke-Docker -Arguments @('start', $id)
     return $id
 }
 
